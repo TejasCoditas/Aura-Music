@@ -58,3 +58,7 @@ Thumbs.db
 # Tests
 scripts/
 
+
+# Keep CI scripts tracked
+!.github/scripts/
+!.github/scripts/**
