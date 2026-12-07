@@ -2,20 +2,44 @@ name: Build & Release APK
 
 on:
   push:
-    tags:
-      - 'v*'
+    branches: [ "main" ]
+    paths-ignore:
+      - 'README.md'
+      - 'release-docs/**'
+      - '.github/ISSUE_TEMPLATE/**'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: write
 
 jobs:
+  prepare:
+    name: Decide next version
+    runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.ver.outputs.release }}
+      version: ${{ steps.ver.outputs.version }}
+      bump: ${{ steps.ver.outputs.bump }}
+      previous_tag: ${{ steps.ver.outputs.previous_tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Analyse commit keywords
+        id: ver
+        run: bash .github/scripts/next_version.sh
+
   build-release:
     name: Build Universal Release APK
+    needs: prepare
+    if: needs.prepare.outputs.release == 'true'
     runs-on: ubuntu-latest
+    env:
+      NEXT_VERSION: ${{ needs.prepare.outputs.version }}
+      PREVIOUS_TAG: ${{ needs.prepare.outputs.previous_tag }}
 
     steps:
       - name: Checkout repository
@@ -33,35 +57,24 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x ./gradlew
 
-      - name: Extract & validate app version
-        id: get_version
+      - name: Set version
         shell: bash
         run: |
-          RAW_VERSION=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | cut -d'"' -f2 || true)
-          if [ -z "$RAW_VERSION" ]; then
-            RAW_VERSION="1.5.4"
-          fi
-          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            TAG_VERSION="${GITHUB_REF#refs/tags/}"
-            RAW_VERSION="${TAG_VERSION#v}"
-          else
-            TAG_VERSION="v${RAW_VERSION}"
-          fi
-          echo "VERSION=${TAG_VERSION}" >> $GITHUB_ENV
-          echo "RAW_VERSION=${RAW_VERSION}" >> $GITHUB_ENV
-          echo "Target App Version: ${TAG_VERSION} (Raw: ${RAW_VERSION})"
+          echo "RAW_VERSION=${NEXT_VERSION}" >> $GITHUB_ENV
+          echo "VERSION=v${NEXT_VERSION}" >> $GITHUB_ENV
+          echo "Releasing v${NEXT_VERSION} (${{ needs.prepare.outputs.bump }} bump from ${PREVIOUS_TAG:-none})"
 
-      - name: Enforce mandatory release documentation
+      - name: Prepare release documentation
         shell: bash
         run: |
-          DOC_FILE="release-docs/v${RAW_VERSION}.md"
-          echo "Verifying mandatory release documentation at ${DOC_FILE}..."
-          if [ ! -f "${DOC_FILE}" ]; then
-            echo "::error::Missing mandatory release documentation: ${DOC_FILE}"
-            echo "Every release requires a corresponding release-docs/v<version>.md document."
-            exit 1
+          DOC_FILE="release-docs/v${NEXT_VERSION}.md"
+          if [ -f "${DOC_FILE}" ]; then
+            echo "Using curated release doc ${DOC_FILE}"
+          else
+            echo "No curated doc; generating ${DOC_FILE} from commit history"
+            mkdir -p release-docs
+            bash .github/scripts/gen_release_doc.sh "${NEXT_VERSION}" "${PREVIOUS_TAG}" "${DOC_FILE}"
           fi
-          echo "Release doc verified successfully: ${DOC_FILE}"
           echo "RELEASE_DOC_PATH=${DOC_FILE}" >> $GITHUB_ENV
 
       - name: Setup signing keystore
@@ -164,26 +177,15 @@ jobs:
           retention-days: 30
           overwrite: true
 
-      - name: Check whether this version was already released
-        id: release_check
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          if gh release view "${VERSION}" --repo "${{ github.repository }}" > /dev/null 2>&1; then
-            echo "already_released=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "already_released=false" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           name: Aura ${{ env.VERSION }}
           tag_name: ${{ env.VERSION }}
+          target_commitish: ${{ github.sha }}
           body_path: ${{ env.RELEASE_DOC_PATH }}
           draft: false
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          prerelease: false
           files: |
             dist/aura-music-${{ env.VERSION }}-universal.apk
             dist/aura-music-${{ env.VERSION }}-universal.apk.sha256
@@ -197,3 +199,17 @@ jobs:
           VERSION: ${{ env.VERSION }}
           RAW_VERSION: ${{ env.RAW_VERSION }}
         run: node .github/scripts/send_fcm_release.js
+
+      - name: Commit release doc & version back to main
+        shell: bash
+        run: |
+          sed -i "s/versionName = \"[0-9.]*\"/versionName = \"${RAW_VERSION}\"/" app/build.gradle.kts
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add release-docs "app/build.gradle.kts"
+          if git diff --cached --quiet; then
+            echo "Nothing to commit"
+          else
+            git commit -m "chore(release): v${RAW_VERSION} [skip release]"
+            git pull --rebase origin main && git push origin HEAD:main || echo "::warning::Could not push release doc commit"
+          fi
