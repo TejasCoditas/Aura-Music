@@ -291,6 +291,7 @@ fun AppleMusicTransportRow(
     isPreviousAvailable: Boolean = true,
     isNextAvailable: Boolean = true,
     showShuffleAndRepeat: Boolean = false,
+    isShuffleEnabled: Boolean = false,
     playbackMode: PlaybackMode = PlaybackMode.NORMAL,
     onToggleShuffle: (() -> Unit)? = null,
     onCyclePlaybackMode: (() -> Unit)? = null,
@@ -310,7 +311,7 @@ fun AppleMusicTransportRow(
                 contentDescription = "Shuffle",
                 onClick = onToggleShuffle,
                 size = 40.dp,
-                tint = Color.White.copy(alpha = if (playbackMode == PlaybackMode.SHUFFLE) 1f else 0.4f),
+                tint = Color.White.copy(alpha = if (isShuffleEnabled) 1f else 0.4f),
             )
         }
         IconButton(

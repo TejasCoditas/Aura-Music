@@ -106,7 +106,7 @@ import com.auramusic.app.domain.model.AuraPalette
 import com.auramusic.app.domain.model.AuraTrack
 import com.auramusic.app.domain.model.AuraVideoInfo
 import com.auramusic.app.domain.model.LyricsData
-import com.auramusic.app.domain.model.PlaybackMode
+import com.auramusic.app.domain.model.RepeatMode
 import com.auramusic.app.ui.screens.formatDuration
 import com.auramusic.app.ui.theme.AuraPlayGreen
 import com.auramusic.app.ui.theme.AuraPoppinsFontFamily
@@ -483,21 +483,15 @@ internal fun SpotifyEncorePlayerView(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val playbackMode by AuraPlayerManager.playbackMode.collectAsState()
+                        val repeatMode by AuraPlayerManager.repeatMode.collectAsState()
                         IconButton(
                             onClick = onToggleShuffle,
                             modifier = Modifier.size(44.dp)
                         ) {
-                            val (icon, tint) = when (playbackMode) {
-                                PlaybackMode.NORMAL -> Icons.Rounded.Shuffle to Color.White.copy(alpha = 0.6f)
-                                PlaybackMode.SHUFFLE -> Icons.Rounded.Shuffle to AuraPlayGreen
-                                PlaybackMode.REPEAT_ALL -> Icons.Rounded.Repeat to AuraPlayGreen
-                                PlaybackMode.REPEAT_ONE -> Icons.Rounded.RepeatOne to AuraPlayGreen
-                            }
                             Icon(
-                                imageVector = icon,
-                                contentDescription = playbackMode.label,
-                                tint = tint,
+                                imageVector = Icons.Rounded.Shuffle,
+                                contentDescription = if (isShuffleEnabled) "Shuffle On" else "Shuffle Off",
+                                tint = if (isShuffleEnabled) AuraPlayGreen else Color.White.copy(alpha = 0.6f),
                                 modifier = Modifier.size(24.dp)
                             )
                         }
@@ -548,6 +542,18 @@ internal fun SpotifyEncorePlayerView(
                                 contentDescription = "Next Track",
                                 tint = Color.White,
                                 modifier = Modifier.size(36.dp)
+                            )
+                        }
+
+                        IconButton(
+                            onClick = { AuraPlayerManager.cycleRepeatMode() },
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                                contentDescription = repeatMode.label,
+                                tint = if (repeatMode == RepeatMode.OFF) Color.White.copy(alpha = 0.6) else AuraPlayGreen,
+                                modifier = Modifier.size(24.dp)
                             )
                         }
 

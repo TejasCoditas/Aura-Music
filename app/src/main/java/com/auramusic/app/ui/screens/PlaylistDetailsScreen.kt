@@ -246,20 +246,24 @@ fun PlaylistDetailsScreen(
     var searchInPlaylistQuery by remember { mutableStateOf("") }
     var sortOption by remember { mutableStateOf(PlaylistSortOption.DEFAULT) }
 
-    val processedTracks = remember(playlist.tracks, searchInPlaylistQuery, sortOption) {
-        val filtered = if (searchInPlaylistQuery.isBlank()) {
-            playlist.tracks
+    // Full playlist in the selected sort order. This (not the search-filtered list) is the playback queue,
+    // so searching within a playlist never truncates what plays next.
+    val sortedPlaylistTracks = remember(playlist.tracks, sortOption) {
+        when (sortOption) {
+            PlaylistSortOption.DEFAULT -> playlist.tracks
+            PlaylistSortOption.TITLE -> playlist.tracks.sortedBy { it.title.lowercase() }
+            PlaylistSortOption.ARTIST -> playlist.tracks.sortedBy { it.artist.lowercase() }
+            PlaylistSortOption.DURATION -> playlist.tracks.sortedByDescending { it.durationSeconds }
+        }
+    }
+    val processedTracks = remember(sortedPlaylistTracks, searchInPlaylistQuery) {
+        if (searchInPlaylistQuery.isBlank()) {
+            sortedPlaylistTracks
         } else {
-            playlist.tracks.filter {
+            sortedPlaylistTracks.filter {
                 it.title.contains(searchInPlaylistQuery, ignoreCase = true) ||
                 it.artist.contains(searchInPlaylistQuery, ignoreCase = true)
             }
-        }
-        when (sortOption) {
-            PlaylistSortOption.DEFAULT -> filtered
-            PlaylistSortOption.TITLE -> filtered.sortedBy { it.title.lowercase() }
-            PlaylistSortOption.ARTIST -> filtered.sortedBy { it.artist.lowercase() }
-            PlaylistSortOption.DURATION -> filtered.sortedByDescending { it.durationSeconds }
         }
     }
 
@@ -737,7 +741,7 @@ fun PlaylistDetailsScreen(
                         // Shuffle
                         IconButton(
                             onClick = {
-                                val contextualTracks = processedTracks.map { it.copy(album = playlist.name) }
+                                val contextualTracks = sortedPlaylistTracks.map { it.copy(album = playlist.name) }
                                 val shuffled = contextualTracks.shuffled()
                                 shuffled.firstOrNull()?.let { first -> onPlayTrack(first, shuffled) }
                             },
@@ -760,7 +764,7 @@ fun PlaylistDetailsScreen(
                                 .clip(CircleShape)
                                 .background(auraColors.accent)
                                 .clickable {
-                                    val contextualTracks = processedTracks.map { it.copy(album = playlist.name) }
+                                    val contextualTracks = sortedPlaylistTracks.map { it.copy(album = playlist.name) }
                                     contextualTracks.firstOrNull()?.let { first ->
                                         onPlayTrack(first, contextualTracks)
                                     }
@@ -793,7 +797,7 @@ fun PlaylistDetailsScreen(
                     isDownloading = downloadingIds.contains(track.videoId),
                     downloadProgress = downloadProgressMap[track.videoId],
                     onClick = {
-                        val contextualTracks = processedTracks.map { it.copy(album = playlist.name) }
+                        val contextualTracks = sortedPlaylistTracks.map { it.copy(album = playlist.name) }
                         onPlayTrack(track.copy(album = playlist.name), contextualTracks)
                     },
                     onToggleFavorite = { onToggleFavorite(track) },
@@ -1065,7 +1069,7 @@ fun PlaylistDetailsScreen(
             },
             onWatchVideo = {
                 selectedModalTrack = null
-                val contextualTracks = playlist.tracks.map { it.copy(album = playlist.name) }
+                val contextualTracks = sortedPlaylistTracks.map { it.copy(album = playlist.name) }
                 onPlayTrack(modalTrack.copy(album = playlist.name), contextualTracks)
                 com.auramusic.app.core.media.AuraPlayerManager.setVideoMode(true)
             }

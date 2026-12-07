@@ -40,6 +40,7 @@ import com.auramusic.app.data.prefs.AuraPreferencesStore
 import com.auramusic.app.domain.model.AuraTrack
 import com.auramusic.app.domain.model.EqualizerPreset
 import com.auramusic.app.domain.model.PlaybackMode
+import com.auramusic.app.domain.model.RepeatMode
 import com.auramusic.app.domain.model.ResolvedVideoStream
 import com.auramusic.app.domain.model.SponsorSegment
 import com.auramusic.app.domain.model.isPendingResolution
@@ -259,8 +260,35 @@ object AuraPlayerManager {
     private val _isShuffleEnabled = MutableStateFlow(false)
     val isShuffleEnabled: StateFlow<Boolean> = _isShuffleEnabled.asStateFlow()
 
+    private val _repeatMode = MutableStateFlow(RepeatMode.OFF)
+    val repeatMode: StateFlow<RepeatMode> = _repeatMode.asStateFlow()
+
+    // Legacy combined view of shuffle + repeat (repeat takes precedence for display).
     private val _playbackMode = MutableStateFlow(PlaybackMode.NORMAL)
     val playbackMode: StateFlow<PlaybackMode> = _playbackMode.asStateFlow()
+
+    private fun refreshPlaybackMode() {
+        _playbackMode.value = when {
+            _repeatMode.value == RepeatMode.ONE -> PlaybackMode.REPEAT_ONE
+            _repeatMode.value == RepeatMode.ALL -> PlaybackMode.REPEAT_ALL
+            _isShuffleEnabled.value -> PlaybackMode.SHUFFLE
+            else -> PlaybackMode.NORMAL
+        }
+    }
+
+    private fun persistPlaybackModes() {
+        if (_savePlaybackState.value) {
+            val parts = buildList {
+                if (_isShuffleEnabled.value) add("SHUFFLE")
+                when (_repeatMode.value) {
+                    RepeatMode.ALL -> add("REPEAT_ALL")
+                    RepeatMode.ONE -> add("REPEAT_ONE")
+                    RepeatMode.OFF -> Unit
+                }
+            }
+            appContext?.let { AuraStorageRepository(it).saveSavedPlaybackMode(parts.joinToString("|").ifEmpty { "NORMAL" }) }
+        }
+    }
 
     private val _playbackSpeed = MutableStateFlow(1.0f)
     val playbackSpeed: StateFlow<Float> = _playbackSpeed.asStateFlow()
@@ -296,10 +324,14 @@ object AuraPlayerManager {
         _playVideoForVideoTrack.value = storage.loadPlayVideoForVideoTrack()
         _radioAudioOnly.value = storage.loadRadioAudioOnly()
         if (_savePlaybackState.value) {
-            val savedMode = PlaybackMode.entries.firstOrNull { it.name == storage.loadSavedPlaybackMode() }
-                ?: PlaybackMode.NORMAL
-            _playbackMode.value = savedMode
-            _isShuffleEnabled.value = savedMode == PlaybackMode.SHUFFLE
+            val tokens = storage.loadSavedPlaybackMode().orEmpty().split("|")
+            _isShuffleEnabled.value = "SHUFFLE" in tokens
+            _repeatMode.value = when {
+                "REPEAT_ONE" in tokens -> RepeatMode.ONE
+                "REPEAT_ALL" in tokens -> RepeatMode.ALL
+                else -> RepeatMode.OFF
+            }
+            refreshPlaybackMode()
         }
 
         SimpMusicExtractorEngine.initExtractors()
@@ -454,10 +486,10 @@ object AuraPlayerManager {
             useSecondaryDsp = false
         )
         player.skipSilenceEnabled = _skipSilence.value
-        player.repeatMode = when (_playbackMode.value) {
-            PlaybackMode.REPEAT_ALL -> Player.REPEAT_MODE_ALL
-            PlaybackMode.REPEAT_ONE -> Player.REPEAT_MODE_ONE
-            else -> Player.REPEAT_MODE_OFF
+        player.repeatMode = when (_repeatMode.value) {
+            RepeatMode.ALL -> Player.REPEAT_MODE_ALL
+            RepeatMode.ONE -> Player.REPEAT_MODE_ONE
+            RepeatMode.OFF -> Player.REPEAT_MODE_OFF
         }
 
         player.addListener(object : Player.Listener {
@@ -902,49 +934,38 @@ object AuraPlayerManager {
         }
     }
 
-    fun cyclePlaybackMode(): PlaybackMode {
-        val nextMode = when (_playbackMode.value) {
-            PlaybackMode.NORMAL -> PlaybackMode.SHUFFLE
-            PlaybackMode.SHUFFLE -> PlaybackMode.REPEAT_ALL
-            PlaybackMode.REPEAT_ALL -> PlaybackMode.REPEAT_ONE
-            PlaybackMode.REPEAT_ONE -> PlaybackMode.NORMAL
+    /** Cycles repeat: Off -> All -> One -> Off. Applies immediately without interrupting playback. */
+    fun cycleRepeatMode(): RepeatMode {
+        val next = when (_repeatMode.value) {
+            RepeatMode.OFF -> RepeatMode.ALL
+            RepeatMode.ALL -> RepeatMode.ONE
+            RepeatMode.ONE -> RepeatMode.OFF
         }
-        _playbackMode.value = nextMode
-        exoPlayer?.let { player ->
-            when (nextMode) {
-                PlaybackMode.NORMAL -> {
-                    player.shuffleModeEnabled = false
-                    player.repeatMode = Player.REPEAT_MODE_OFF
-                    _isShuffleEnabled.value = false
-                    restoreOriginalQueue()
-                }
-                PlaybackMode.SHUFFLE -> {
-                    player.shuffleModeEnabled = false
-                    player.repeatMode = Player.REPEAT_MODE_OFF
-                    _isShuffleEnabled.value = true
-                    shuffleUpcomingQueue()
-                }
-                PlaybackMode.REPEAT_ALL -> {
-                    player.shuffleModeEnabled = false
-                    player.repeatMode = Player.REPEAT_MODE_ALL
-                    _isShuffleEnabled.value = false
-                    restoreOriginalQueue()
-                }
-                PlaybackMode.REPEAT_ONE -> {
-                    player.shuffleModeEnabled = false
-                    player.repeatMode = Player.REPEAT_MODE_ONE
-                    _isShuffleEnabled.value = false
-                }
-            }
+        _repeatMode.value = next
+        exoPlayer?.repeatMode = when (next) {
+            RepeatMode.ALL -> Player.REPEAT_MODE_ALL
+            RepeatMode.ONE -> Player.REPEAT_MODE_ONE
+            RepeatMode.OFF -> Player.REPEAT_MODE_OFF
         }
-        if (_savePlaybackState.value) {
-            appContext?.let { AuraStorageRepository(it).saveSavedPlaybackMode(nextMode.name) }
-        }
-        return nextMode
+        refreshPlaybackMode()
+        persistPlaybackModes()
+        return next
     }
 
+    /** Legacy entry point: now cycles repeat only (shuffle is independent). */
+    fun cyclePlaybackMode(): PlaybackMode {
+        cycleRepeatMode()
+        return _playbackMode.value
+    }
+
+    /** Toggles shuffle independently of repeat; reshuffles only upcoming tracks, current track keeps playing. */
     fun toggleShuffle() {
-        cyclePlaybackMode()
+        val enable = !_isShuffleEnabled.value
+        _isShuffleEnabled.value = enable
+        exoPlayer?.shuffleModeEnabled = false
+        if (enable) shuffleUpcomingQueue() else restoreOriginalQueue()
+        refreshPlaybackMode()
+        persistPlaybackModes()
     }
 
     fun shuffleUpcomingQueue() {
@@ -998,6 +1019,13 @@ object AuraPlayerManager {
         val before = if (curIdx >= 0) list.take(curIdx + 1) else listOf(cur)
         val updated = before + newUpcomingList
         _queue.value = updated
+        // Keep the un-shuffled baseline consistent so removed tracks don't reappear and reorders stick.
+        originalQueue = if (_isShuffleEnabled.value) {
+            val keep = updated.map { it.id to it.videoId }.toSet()
+            originalQueue.filter { (it.id to it.videoId) in keep }
+        } else {
+            updated
+        }
         syncUpcomingItemsInPlayer(newUpcomingList)
         persistPlaybackState(forceQueueSave = true)
     }
@@ -1572,7 +1600,7 @@ object AuraPlayerManager {
         appContext?.let {
             val storage = AuraStorageRepository(it)
             storage.saveSavePlaybackState(enabled)
-            if (enabled) storage.saveSavedPlaybackMode(_playbackMode.value.name)
+            if (enabled) persistPlaybackModes()
         }
     }
 

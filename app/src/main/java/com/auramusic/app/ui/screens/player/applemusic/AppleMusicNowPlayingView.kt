@@ -210,6 +210,11 @@ fun AppleMusicNowPlayingView(
             onOpenSleepTimer = onOpenSleepTimer,
             typography = typography,
             outputDeviceLabel = outputDeviceLabel,
+            showShuffleAndRepeat = true,
+            isShuffleEnabled = isShuffleEnabled,
+            playbackMode = playbackMode,
+            onToggleShuffle = onToggleShuffle,
+            onCyclePlaybackMode = onCyclePlaybackMode,
         )
     }
 
@@ -320,6 +325,9 @@ fun AppleMusicNowPlayingView(
                             lyricsAvailable = lyricsAvailable,
                             isFavorite = isFavorite,
                             playbackMode = playbackMode,
+                            isShuffleEnabled = isShuffleEnabled,
+                            onToggleShuffle = onToggleShuffle,
+                            onCyclePlaybackMode = onCyclePlaybackMode,
                             isVideoMode = isVideoMode,
                             onToggleVideoMode = { onToggleVideoMode?.invoke() },
                             isSleepTimerActive = isSleepTimerActive,
@@ -452,6 +460,9 @@ private fun AppleMusicMainView(
     lyricsAvailable: Boolean,
     isFavorite: Boolean,
     playbackMode: PlaybackMode,
+    isShuffleEnabled: Boolean,
+    onToggleShuffle: () -> Unit,
+    onCyclePlaybackMode: () -> Unit,
     isVideoMode: Boolean,
     onToggleVideoMode: () -> Unit = {},
     isSleepTimerActive: Boolean = false,
@@ -724,6 +735,11 @@ private fun AppleMusicMainView(
                 typography = typography,
                 topPadding = 2.dp,
                 outputDeviceLabel = outputDeviceLabel,
+                showShuffleAndRepeat = true,
+                isShuffleEnabled = isShuffleEnabled,
+                playbackMode = playbackMode,
+                onToggleShuffle = onToggleShuffle,
+                onCyclePlaybackMode = onCyclePlaybackMode,
             )
         }
     }

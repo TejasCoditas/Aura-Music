@@ -99,7 +99,7 @@ import com.auramusic.app.domain.model.AuraTrack
 import com.auramusic.app.domain.model.LyricsData
 import com.auramusic.app.domain.model.LyricsStyle
 import com.auramusic.app.domain.model.NowPlayingStyle
-import com.auramusic.app.domain.model.PlaybackMode
+import com.auramusic.app.domain.model.RepeatMode
 import com.auramusic.app.ui.screens.formatDuration
 import com.auramusic.app.ui.screens.player.applemusic.AppleMusicArtworkBackdrop
 import com.auramusic.app.ui.screens.player.applemusic.AppleMusicFullScreenLyricsView
@@ -1042,7 +1042,8 @@ private fun FullScreenLyricsTransportChrome(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            val playbackMode by AuraPlayerManager.playbackMode.collectAsState()
+            val repeatMode by AuraPlayerManager.repeatMode.collectAsState()
+            val shuffleOn by AuraPlayerManager.isShuffleEnabled.collectAsState()
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1050,19 +1051,13 @@ private fun FullScreenLyricsTransportChrome(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(
-                    onClick = { AuraPlayerManager.cyclePlaybackMode() },
+                    onClick = { AuraPlayerManager.toggleShuffle() },
                     modifier = Modifier.size(46.dp)
                 ) {
-                    val (icon, tint) = when (playbackMode) {
-                        PlaybackMode.NORMAL -> Icons.Rounded.Shuffle to Color.White.copy(alpha = 0.5f)
-                        PlaybackMode.SHUFFLE -> Icons.Rounded.Shuffle to AuraPlayGreen
-                        PlaybackMode.REPEAT_ALL -> Icons.Rounded.Repeat to AuraPlayGreen
-                        PlaybackMode.REPEAT_ONE -> Icons.Rounded.RepeatOne to AuraPlayGreen
-                    }
                     Icon(
-                        imageVector = icon,
-                        contentDescription = playbackMode.label,
-                        tint = tint,
+                        imageVector = Icons.Rounded.Shuffle,
+                        contentDescription = if (shuffleOn) "Shuffle On" else "Shuffle Off",
+                        tint = if (shuffleOn) AuraPlayGreen else Color.White.copy(alpha = 0.5f),
                         modifier = Modifier.size(24.dp)
                     )
                 }
@@ -1112,6 +1107,18 @@ private fun FullScreenLyricsTransportChrome(
                         contentDescription = "Next Track",
                         tint = Color.White,
                         modifier = Modifier.size(32.dp)
+                    )
+                }
+
+                IconButton(
+                    onClick = { AuraPlayerManager.cycleRepeatMode() },
+                    modifier = Modifier.size(46.dp)
+                ) {
+                    Icon(
+                        imageVector = if (repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                        contentDescription = repeatMode.label,
+                        tint = if (repeatMode == RepeatMode.OFF) Color.White.copy(alpha = 0.5) else AuraPlayGreen,
+                        modifier = Modifier.size(24.dp)
                     )
                 }
 

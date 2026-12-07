@@ -29,6 +29,12 @@ enum class ThemeColorSource(val label: String) {
     CUSTOM("Custom")
 }
 
+enum class RepeatMode(val label: String) {
+    OFF("Repeat Off"),
+    ALL("Repeat All"),
+    ONE("Repeat One")
+}
+
 enum class PlaybackMode(val label: String) {
     NORMAL("Normal"),
     SHUFFLE("Shuffle All"),
