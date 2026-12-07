@@ -37,6 +37,8 @@ jobs:
     needs: prepare
     if: needs.prepare.outputs.release == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     env:
       NEXT_VERSION: ${{ needs.prepare.outputs.version }}
       PREVIOUS_TAG: ${{ needs.prepare.outputs.previous_tag }}
@@ -182,12 +184,19 @@ jobs:
           retention-days: 30
           overwrite: true
 
+      - name: Create and push release tag
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "${VERSION}" -m "Aura ${VERSION}" "${GITHUB_SHA}"
+          git push origin "refs/tags/${VERSION}"
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           name: Aura ${{ env.VERSION }}
           tag_name: ${{ env.VERSION }}
-          target_commitish: ${{ github.sha }}
           body_path: ${{ env.RELEASE_DOC_PATH }}
           draft: false
           prerelease: false
@@ -195,8 +204,7 @@ jobs:
             dist/aura-music-${{ env.VERSION }}-universal.apk
             dist/aura-music-${{ env.VERSION }}-universal.apk.sha256
         env:
-          # Optional PAT (repo + workflow scopes) lets the release step create tags on commits that changed workflow files
-          GITHUB_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Dispatch FCM Release Notification
         shell: bash
