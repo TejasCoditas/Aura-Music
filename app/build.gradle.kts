@@ -21,7 +21,7 @@ android {
         val propVersionCode = (project.findProperty("versionCode") as? String)?.toIntOrNull()
         versionCode = propVersionCode ?: ciVersionCode ?: 45
 
-        versionName = "1.5.4"
+        versionName = "1.5.5"
         val propVersionName = project.findProperty("versionName") as? String
         val envVersionName = System.getenv("APP_VERSION_NAME")
         if (propVersionName != null) {

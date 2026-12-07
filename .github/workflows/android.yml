@@ -2,29 +2,8 @@ name: Build & Release APK
 
 on:
   push:
-    branches: [ "main", "master", "dev" ]
     tags:
       - 'v*'
-    paths-ignore:
-      - 'README.md'
-      - '.github/ISSUE_TEMPLATE/**'
-  pull_request:
-    branches: [ "main", "master", "dev" ]
-    paths-ignore:
-      - 'README.md'
-      - '.github/ISSUE_TEMPLATE/**'
-  workflow_dispatch:
-    inputs:
-      create_release:
-        description: 'Publish as a formal GitHub Release'
-        required: true
-        type: boolean
-        default: false
-      prerelease:
-        description: 'Mark release as pre-release'
-        required: false
-        type: boolean
-        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -198,14 +177,13 @@ jobs:
           fi
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.create_release) || github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           name: Aura ${{ env.VERSION }}
           tag_name: ${{ env.VERSION }}
           body_path: ${{ env.RELEASE_DOC_PATH }}
           draft: false
-          prerelease: ${{ github.event.inputs.prerelease || false }}
+          prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
             dist/aura-music-${{ env.VERSION }}-universal.apk
             dist/aura-music-${{ env.VERSION }}-universal.apk.sha256
@@ -213,7 +191,6 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Dispatch FCM Release Notification
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.create_release) || (github.ref == 'refs/heads/main' && steps.release_check.outputs.already_released != 'true')
         shell: bash
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT || secrets.FIREBASE_KEY }}
