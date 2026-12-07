@@ -739,6 +739,11 @@ fun AppleMusicBottomCluster(
     typography: AppleMusicTypography = rememberAppleMusicTypography(),
     topPadding: Dp = 8.dp,
     outputDeviceLabel: String? = null,
+    showShuffleAndRepeat: Boolean = false,
+    isShuffleEnabled: Boolean = false,
+    playbackMode: PlaybackMode = PlaybackMode.NORMAL,
+    onToggleShuffle: (() -> Unit)? = null,
+    onCyclePlaybackMode: (() -> Unit)? = null,
 ) {
     val safeDuration = durationSec.coerceAtLeast(1f)
     var isScrubbing by remember { mutableStateOf(false) }
@@ -814,6 +819,11 @@ fun AppleMusicBottomCluster(
             onTogglePlayPause = onTogglePlayPause,
             onSkipPrevious = onSkipPrevious,
             onSkipNext = onSkipNext,
+            showShuffleAndRepeat = showShuffleAndRepeat,
+            isShuffleEnabled = isShuffleEnabled,
+            playbackMode = playbackMode,
+            onToggleShuffle = onToggleShuffle,
+            onCyclePlaybackMode = onCyclePlaybackMode,
         )
 
         Spacer(modifier = Modifier.height(18.dp))
