@@ -14,7 +14,7 @@ Start the **subject line** with one of these keywords:
 | `feat:` / `add` / `new` / `implement` | minor |
 | `fix:` / `bug` / `hotfix` / `perf` / `refactor` / `improve` / `update` / `revert` | patch |
 | `feat!:` or body contains `BREAKING CHANGE` | major |
-| `docs:` / `chore:` / `ci:` / `test:` (no keyword) | no release |
+| `docs:` / `chore:` / `ci:` / `test:` (no keyword) | no release (the pushed commit itself must have a keyword; pending earlier fix/feat commits ship with the next keyword commit) |
 | `[skip release]` anywhere in the latest commit | no release |
 
 - Force a bump with `[release major|minor|patch]` in the message when the prefix doesn't match.

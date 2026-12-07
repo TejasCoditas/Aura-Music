@@ -195,7 +195,8 @@ jobs:
             dist/aura-music-${{ env.VERSION }}-universal.apk
             dist/aura-music-${{ env.VERSION }}-universal.apk.sha256
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Optional PAT (repo + workflow scopes) lets the release step create tags on commits that changed workflow files
+          GITHUB_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
 
       - name: Dispatch FCM Release Notification
         shell: bash

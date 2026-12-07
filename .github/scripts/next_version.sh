@@ -27,6 +27,14 @@ if [ -z "$subjects" ] || echo "$head_msg" | grep -qiE '\[skip (release|ci)\]'; t
   emit "release=false"; emit "previous_tag=$last_tag"; exit 0
 fi
 
+# The commit being pushed must itself carry a release keyword; docs/ci/chore commits never ship,
+# even if earlier unreleased fix/feat commits are still pending (they ship with the next keyword commit).
+head_subject=$(git log -1 --format='%s')
+if ! echo "$head_msg" | grep -qiE '\[release (major|minor|patch)\]|BREAKING[ -]CHANGE' \
+   && ! echo "$head_subject" | grep -qiE '^([A-Za-z]+(\([^)]*\))?!:|(feat|feature|add|new|implement|fix|bug|hotfix|patch|perf|refactor|improve|update|revert)\b)'; then
+  emit "release=false"; emit "previous_tag=$last_tag"; exit 0
+fi
+
 bump=""
 if echo "$bodies" | grep -qiE 'BREAKING[ -]CHANGE|\[release major\]' || echo "$subjects" | grep -qE '^[A-Za-z]+(\([^)]*\))?!:'; then
   bump=major
