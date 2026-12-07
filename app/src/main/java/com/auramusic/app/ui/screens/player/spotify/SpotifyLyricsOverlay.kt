@@ -1117,7 +1117,7 @@ private fun FullScreenLyricsTransportChrome(
                     Icon(
                         imageVector = if (repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                         contentDescription = repeatMode.label,
-                        tint = if (repeatMode == RepeatMode.OFF) Color.White.copy(alpha = 0.5) else AuraPlayGreen,
+                        tint = if (repeatMode == RepeatMode.OFF) Color.White.copy(alpha = 0.5f) else AuraPlayGreen,
                         modifier = Modifier.size(24.dp)
                     )
                 }

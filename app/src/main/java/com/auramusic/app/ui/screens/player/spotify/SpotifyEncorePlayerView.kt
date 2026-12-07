@@ -552,7 +552,7 @@ internal fun SpotifyEncorePlayerView(
                             Icon(
                                 imageVector = if (repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                                 contentDescription = repeatMode.label,
-                                tint = if (repeatMode == RepeatMode.OFF) Color.White.copy(alpha = 0.6) else AuraPlayGreen,
+                                tint = if (repeatMode == RepeatMode.OFF) Color.White.copy(alpha = 0.6f) else AuraPlayGreen,
                                 modifier = Modifier.size(24.dp)
                             )
                         }
