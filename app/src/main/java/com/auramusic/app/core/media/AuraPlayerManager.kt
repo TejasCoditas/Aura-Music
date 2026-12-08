@@ -988,28 +988,53 @@ object AuraPlayerManager {
             }
             return
         }
-        if (originalQueue.isEmpty() || originalQueue.size != list.size) {
+        if (originalQueue.isEmpty()) {
             originalQueue = list
         }
-        val curIdx = list.indexOfFirst { it.id == cur.id || it.videoId == cur.videoId }
-        val before = if (curIdx >= 0) list.take(curIdx + 1) else listOf(cur)
-        val after = if (curIdx >= 0) list.drop(curIdx + 1).shuffled() else list.filterNot { it.id == cur.id || it.videoId == cur.videoId }.shuffled()
-        _queue.value = before + after
-        syncUpcomingItemsInPlayer(after)
-        persistPlaybackState(forceQueueSave = true)
+        // Shuffle every other eligible track (the whole source playlist plus anything queued later),
+        // regardless of where the current song sits in the original order – so playing the last song
+        // never leaves an empty queue.
+        val pool = (originalQueue + list)
+            .distinctBy { it.id to it.videoId }
+            .filterNot { it.id == cur.id && it.videoId == cur.videoId || it.videoId == cur.videoId }
+            .shuffled()
+        setQueueAroundCurrent(cur, pool)
     }
 
+    /**
+     * Restores the normal playlist order after shuffle is turned off: the current track keeps playing,
+     * followed by the rest of the original order after it, then wrapping to the tracks before it
+     * (same layout as starting playback in order).
+     */
     fun restoreOriginalQueue() {
-        if (originalQueue.isEmpty()) return
         val cur = _currentTrack.value ?: return
-        val origIdx = originalQueue.indexOfFirst { it.id == cur.id || it.videoId == cur.videoId }
-        if (origIdx >= 0) {
-            val before = originalQueue.take(origIdx + 1)
-            val after = originalQueue.drop(origIdx + 1)
-            _queue.value = before + after
-            syncUpcomingItemsInPlayer(after)
-            persistPlaybackState(forceQueueSave = true)
+        val orig = originalQueue
+        val origIdx = orig.indexOfFirst { it.id == cur.id || it.videoId == cur.videoId }
+        if (origIdx < 0) return
+        val origKeys = orig.map { it.id to it.videoId }.toSet()
+        val rotated = orig.drop(origIdx + 1) + orig.take(origIdx)
+        val extras = _queue.value.filter { (it.id to it.videoId) !in origKeys && it.videoId != cur.videoId }
+        setQueueAroundCurrent(cur, rotated + extras)
+    }
+
+    /** Sets queue = [current] + upcoming and syncs ExoPlayer without interrupting the playing item. */
+    private fun setQueueAroundCurrent(cur: AuraTrack, upcoming: List<AuraTrack>) {
+        _queue.value = listOf(cur) + upcoming
+        val player = exoPlayer
+        if (player != null) {
+            try {
+                val playerCurIdx = player.currentMediaItemIndex
+                val total = player.mediaItemCount
+                if (total > playerCurIdx + 1) player.removeMediaItems(playerCurIdx + 1, total)
+                if (playerCurIdx > 0) player.removeMediaItems(0, playerCurIdx)
+                val items = upcoming.map { buildMediaItem(it) }
+                if (items.isNotEmpty()) player.addMediaItems(items)
+            } catch (e: Exception) {
+                Log.w(TAG, "Non-critical error rebuilding queue around current: ${e.message}")
+            }
         }
+        upcoming.firstOrNull()?.let { SimpMusicExtractorEngine.prefetchStream(it.videoId) }
+        persistPlaybackState(forceQueueSave = true)
     }
 
     fun updateUpcomingQueue(newUpcomingList: List<AuraTrack>) {
