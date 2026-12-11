@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.auramusic.app.core.recommendations.ListeningEvent
+import com.auramusic.app.core.recommendations.PlayedTrack
 import com.auramusic.app.core.recommendations.LocalRecommendationEngine
 import com.auramusic.app.core.recommendations.TasteProfile
 import com.auramusic.app.data.db.AuraDatabase
@@ -675,7 +676,7 @@ class AuraStorageRepository @JvmOverloads constructor(
      */
     fun loadTasteProfile(nowMs: Long = System.currentTimeMillis()): TasteProfile {
         if (!loadRecordListeningHistory()) return TasteProfile.EMPTY
-        val events = queryPlaybackEventsSince(nowMs - TASTE_PROFILE_WINDOW_MS).map {
+        val events = queryPlaybackEventsSince(tasteWindowStartMs(nowMs)).map {
             ListeningEvent(
                 videoId = it.videoId,
                 artist = it.artist,
@@ -689,6 +690,63 @@ class AuraStorageRepository @JvmOverloads constructor(
             )
         }
         return TasteProfile.build(events, nowMs)
+    }
+
+    /** Plays older than this are ignored: the 180-day window, or the last "reset recommendations", if later. */
+    private fun tasteWindowStartMs(nowMs: Long): Long =
+        maxOf(nowMs - TASTE_PROFILE_WINDOW_MS, loadRecommendationResetAtMs())
+
+    /**
+     * Tracks you actually listened to (full listens or 30s+), with play counts and last-played time.
+     * Powers the network-free shelves and the seeds for taste-based fetching.
+     */
+    fun loadPlayedTracks(nowMs: Long = System.currentTimeMillis()): List<PlayedTrack> {
+        if (!loadRecordListeningHistory()) return emptyList()
+        return queryPlaybackEventsSince(tasteWindowStartMs(nowMs))
+            .filter {
+                it.videoId.isNotBlank() && !it.videoId.startsWith("spotify_pending") &&
+                    it.artist.isNotBlank() && (it.completed || it.durationPlayedMs >= REAL_LISTEN_MS)
+            }
+            .groupBy { it.videoId }
+            .map { (videoId, rows) ->
+                val latest = rows.maxByOrNull { it.timestampMs } ?: rows.first()
+                PlayedTrack(
+                    track = AuraTrack(
+                        id = "yt_$videoId",
+                        videoId = videoId,
+                        title = latest.title.ifBlank { "Track" },
+                        artist = latest.artist,
+                        album = latest.album,
+                        durationSeconds = latest.durationSeconds.coerceAtLeast(1),
+                        artworkUrl = latest.artworkUrl,
+                        genre = latest.genre
+                    ),
+                    plays = rows.size,
+                    lastPlayedMs = latest.timestampMs
+                )
+            }
+    }
+
+    fun loadRecommendationResetAtMs(): Long =
+        prefsStore.getLong(AuraPreferencesStore.Keys.RECOMMENDATION_RESET_AT_MS, 0L)
+
+    /**
+     * "Reset suggested content": Aura forgets what it learned from your listening so recommendations start
+     * fresh. Favorites, playlists, downloads, the Recently Played shelf and listening stats are kept; only
+     * plays before this moment stop influencing suggestions.
+     */
+    fun resetRecommendations() {
+        prefsStore.putLong(AuraPreferencesStore.Keys.RECOMMENDATION_RESET_AT_MS, System.currentTimeMillis())
+        prefsStore.remove(AuraPreferencesStore.Keys.RECOMMENDATION_SIGNALS)
+    }
+
+    /** Recently played tracks that count toward taste: only those played after the last reset. */
+    fun loadRecentlyPlayedForRanking(): List<AuraTrack> {
+        val resetAt = loadRecommendationResetAtMs()
+        return runBlocking(Dispatchers.IO) { db.recentTrackDao().getRecent(RECENT_LIMIT) }
+            .filter { it.playedAtMs >= resetAt }
+            .map { it.toAuraTrack() }
+            .distinctBy { LocalRecommendationEngine.songIdentityKey(it) }
     }
 
     fun recordTrackPlay(track: AuraTrack): ListeningStats {
@@ -1598,6 +1656,7 @@ class AuraStorageRepository @JvmOverloads constructor(
     private companion object {
         const val LEGACY_PREFS_NAME = "aura_music_storage"
         const val RECENT_LIMIT = 30
+        const val REAL_LISTEN_MS = 30_000L
         /** Older plays carry <2% weight with a 30-day half-life, so don't load them. */
         const val TASTE_PROFILE_WINDOW_MS = 180L * 24 * 60 * 60 * 1000
         val migrationLock = Any()

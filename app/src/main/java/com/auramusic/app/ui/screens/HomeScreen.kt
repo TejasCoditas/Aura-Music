@@ -166,6 +166,7 @@ fun HomeScreen(
     homeRecommendations: List<AuraTrack> = emptyList(),
     albumRecommendations: List<AuraTrack> = emptyList(),
     likedRecommendations: List<AuraTrack> = emptyList(),
+    rediscoverTracks: List<AuraTrack> = emptyList(),
     userPlaylists: List<AuraPlaylist> = emptyList(),
     topArtists: List<YtmTopArtist> = emptyList(),
     communityPlaylists: List<YtmCommunityPlaylist> = emptyList(),
@@ -708,6 +709,21 @@ fun HomeScreen(
             }
         }
 
+
+        if (activeCategory == "All" && rediscoverTracks.isNotEmpty()) {
+            item(key = "rediscover_shelf") {
+                Box(modifier = Modifier.animateItem(fadeInSpec = tween(300, easing = EaseOutCubic), fadeOutSpec = tween(200, easing = EaseOutCubic), placementSpec = tween(300, easing = EaseOutCubic))) {
+                    HomeRecommendationShelf(
+                        title = "Rediscover",
+                        tracks = rediscoverTracks,
+                        currentPlayingId = currentPlayingId,
+                        isPlaying = isPlaying,
+                        onPlayTrack = onPlayTrack,
+                        keyPrefix = "rediscover"
+                    )
+                }
+            }
+        }
 
         // 4b. Recently Played Carousel (Real dynamically tracked history)
         if (visibleRecentlyPlayed.isNotEmpty()) {

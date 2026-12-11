@@ -41,6 +41,9 @@ class TasteProfile private constructor(
 ) {
     val isEmpty: Boolean get() = eventCount == 0
 
+    /** 0..1: how much listening history backs this profile. Drives how much generic content is still fetched. */
+    val maturity: Float get() = (eventCount / MATURE_EVENTS).coerceIn(0f, 1f)
+
     fun contextArtistWeight(bucket: Int, artist: String): Float = contextArtistWeights[bucket]?.get(artist) ?: 0f
 
     fun contextGenreWeight(bucket: Int, genre: String): Float = contextGenreWeights[bucket]?.get(genre) ?: 0f
@@ -63,6 +66,7 @@ class TasteProfile private constructor(
         private const val DAY_MS = 86_400_000.0
         private const val SKIP_THRESHOLD_MS = 30_000L
         private const val MIN_CONFIDENT_EVENTS = 25f
+        private const val MATURE_EVENTS = 120f
         private const val MIN_CONTEXT_EVENTS = 5
         private const val CONFIDENT_CONTEXT_EVENTS = 20f
 

@@ -328,6 +328,7 @@ fun AuraMainScreen(
     val homeRecommendations by viewModel.homeRecommendations.collectAsState()
     val homeAlbumRecommendations by viewModel.homeAlbumRecommendations.collectAsState()
     val homeLikedRecommendations by viewModel.homeLikedRecommendations.collectAsState()
+    val homeRediscover by viewModel.homeRediscover.collectAsState()
     val isCategoryLoading by viewModel.isCategoryLoading.collectAsState()
     val moodCategories by viewModel.moodCategories.collectAsState()
     val isLoadingHome by viewModel.isLoadingHome.collectAsState()
@@ -541,6 +542,7 @@ fun AuraMainScreen(
                         homeRecommendations = homeRecommendations,
                         albumRecommendations = homeAlbumRecommendations,
                         likedRecommendations = homeLikedRecommendations,
+                        rediscoverTracks = homeRediscover,
                         userPlaylists = visibleUserPlaylists,
                         topArtists = visibleTopArtists,
                         communityPlaylists = communityPlaylists,

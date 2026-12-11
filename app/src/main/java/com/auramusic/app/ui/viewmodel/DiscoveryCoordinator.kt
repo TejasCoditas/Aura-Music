@@ -2,9 +2,12 @@ package com.auramusic.app.ui.viewmodel
 
 import android.app.Application
 import android.util.Log
+import android.widget.Toast
 import com.auramusic.app.core.extractor.ArtistEditorialRepository
 import com.auramusic.app.core.extractor.SimpMusicExtractorEngine
+import com.auramusic.app.core.recommendations.LocalDiscovery
 import com.auramusic.app.core.recommendations.LocalRecommendationEngine
+import com.auramusic.app.core.recommendations.PlayedTrack
 import com.auramusic.app.core.recommendations.TasteProfile
 import com.auramusic.app.data.AuraStorageRepository
 import com.auramusic.app.domain.model.ArtistCarouselItem
@@ -90,20 +93,67 @@ internal class DiscoveryCoordinator(
     private val _categoryShelves = MutableStateFlow<List<YtmMoodShelf>>(emptyList())
     val categoryShelves: StateFlow<List<YtmMoodShelf>> = _categoryShelves.asStateFlow()
 
-    @Volatile private var tasteProfileCache: TasteProfile? = null
-    @Volatile private var tasteProfileBuiltAtMs = 0L
+    private class TasteSnapshot(val profile: TasteProfile, val played: List<PlayedTrack>)
+
+    @Volatile private var tasteCache: TasteSnapshot? = null
+    @Volatile private var tasteBuiltAtMs = 0L
     private val tasteProfileTtlMs = 90_000L
 
-    /** Taste profile from the playback log, cached briefly because recommendations recompute often. */
-    private suspend fun currentTasteProfile(): TasteProfile = withContext(Dispatchers.IO) {
+    /** Taste profile + played tracks from the playback log, cached briefly because recommendations recompute often. */
+    private suspend fun currentTaste(): TasteSnapshot = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
-        val cached = tasteProfileCache
-        if (cached != null && now - tasteProfileBuiltAtMs < tasteProfileTtlMs) {
+        val cached = tasteCache
+        if (cached != null && now - tasteBuiltAtMs < tasteProfileTtlMs) {
             cached
         } else {
-            storage.loadTasteProfile(now).also {
-                tasteProfileCache = it
-                tasteProfileBuiltAtMs = now
+            TasteSnapshot(storage.loadTasteProfile(now), storage.loadPlayedTracks(now)).also {
+                tasteCache = it
+                tasteBuiltAtMs = now
+            }
+        }
+    }
+
+    private suspend fun currentTasteProfile(): TasteProfile = currentTaste().profile
+
+    /** Recents that count toward taste: everything normally, only post-reset plays after "Reset recommendations". */
+    private suspend fun recentsForRanking(): List<AuraTrack> =
+        if (storage.loadRecommendationResetAtMs() > 0L) {
+            withContext(Dispatchers.IO) { storage.loadRecentlyPlayedForRanking() }
+        } else {
+            library.recentlyPlayed.value
+        }
+
+    private val _homeRediscover = MutableStateFlow<List<AuraTrack>>(emptyList())
+    /** Favorites and repeat listens you haven't played in a while. Computed on-device, no network. */
+    val homeRediscover: StateFlow<List<AuraTrack>> = _homeRediscover.asStateFlow()
+
+    /**
+     * Asks YouTube Music for songs similar to the ones you play most ("radio" from your top tracks), instead of
+     * pulling the same generic charts for everyone. Only the personal seeds leave the device, as video ids.
+     */
+    private suspend fun fetchTasteSeededTracks(played: List<PlayedTrack>): List<AuraTrack> {
+        val seeds = LocalDiscovery.pickRadioSeeds(played, library.favorites.value, count = 3)
+        if (seeds.isEmpty()) return emptyList()
+        return coroutineScope {
+            seeds.map { seed ->
+                async {
+                    runCatching { SimpMusicExtractorEngine.fetchRadioQueue(seed.videoId).take(15) }
+                        .getOrDefault(emptyList())
+                }
+            }.awaitAll().flatten()
+        }
+    }
+
+    /** "Reset suggested content": forget what was learned from listening and rebuild Home from scratch. */
+    fun resetRecommendations() {
+        scope.launch(Dispatchers.IO) {
+            storage.resetRecommendations()
+            tasteCache = null
+            _homeRediscover.value = emptyList()
+            applyLocalRecommendations()
+            refreshHome()
+            withContext(Dispatchers.Main) {
+                Toast.makeText(application, "Recommendations reset", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -317,8 +367,22 @@ internal class DiscoveryCoordinator(
                 _topArtists.value = artistsList
                 _visibleTopArtists.value = artistsList
                 _communityPlaylists.value = playlistsDeferred.await()
-                rawHomeTracks = (library.recentlyPlayed.value + library.favorites.value + sections.flatMap { it.tracks } +
-                    SimpMusicExtractorEngine.DEFAULT_SEED_TRACKS).distinctBy { LocalRecommendationEngine.songIdentityKey(it) }
+                // Candidate pool shifts from generic to personal as listening history grows: new installs lean
+                // on charts and default seeds; mature profiles lean on local plays and radio from top tracks.
+                val taste = currentTaste()
+                val maturity = taste.profile.maturity
+                val tasteSeeded = if (maturity >= LocalDiscovery.COLD_START_MATURITY) {
+                    fetchTasteSeededTracks(taste.played)
+                } else emptyList()
+                val genericTracks = sections.flatMap { it.tracks }
+                    .take(LocalDiscovery.genericChartBudget(maturity))
+                val defaultSeeds = if (LocalDiscovery.useDefaultSeeds(maturity)) {
+                    SimpMusicExtractorEngine.DEFAULT_SEED_TRACKS
+                } else emptyList()
+                val personalPool = library.recentlyPlayed.value + library.favorites.value +
+                    LocalDiscovery.topPlayed(taste.played, limit = 40) + tasteSeeded
+                rawHomeTracks = (personalPool + genericTracks + defaultSeeds)
+                    .distinctBy { LocalRecommendationEngine.songIdentityKey(it) }
                 rawHomeVideos = videosDeferred.await()
                 rawHomeAlbums = albumsDeferred.await()
                 applyLocalRecommendations()
@@ -907,7 +971,7 @@ internal class DiscoveryCoordinator(
             val madeForYou = LocalRecommendationEngine.rankTracks(
                 candidates = madeForYouCandidates,
                 favorites = library.favorites.value,
-                recentlyPlayed = library.recentlyPlayed.value,
+                recentlyPlayed = recentsForRanking(),
                 interactionScores = storage.loadRecommendationInteractionScores(),
                 limit = 3,
                 profile = currentTasteProfile()
@@ -933,19 +997,21 @@ internal class DiscoveryCoordinator(
             val allArtists = _topArtists.value
             val allPlaylists = library.playlists.value
             val signals = withContext(Dispatchers.IO) { storage.loadRecommendationInteractionScores() }
-            val profile = currentTasteProfile()
+            val taste = currentTaste()
+            val profile = taste.profile
+            val recentForRanking = recentsForRanking()
             val isAll = _activeCategory.value == "All"
             val tracks = if (isAll) rawHomeTracks else rawCategoryTracks
             val videos = if (isAll) rawHomeVideos else rawCategoryVideos
             val albums = if (isAll) rawHomeAlbums else rawCategoryAlbums
             val personalizedTracks = LocalRecommendationEngine.rankTracks(
-                tracks, favorites, recent, signals, limit = 40, profile = profile
+                tracks, favorites, recentForRanking, signals, limit = 40, profile = profile
             )
             val rankedVideos = LocalRecommendationEngine.rankTracks(
-                videos, favorites, recent, signals, limit = 20, favorOfficialVideos = true, profile = profile
+                videos, favorites, recentForRanking, signals, limit = 20, favorOfficialVideos = true, profile = profile
             )
             val rankedAlbums = LocalRecommendationEngine.rankTracks(
-                albums, favorites, recent, signals, limit = 16, profile = profile
+                albums, favorites, recentForRanking, signals, limit = 16, profile = profile
             )
 
             val (candidateArtists, candidateGenres) = if (isAll) {
@@ -958,8 +1024,12 @@ internal class DiscoveryCoordinator(
                 LocalRecommendationEngine.categoryMatches(it, candidateArtists, candidateGenres)
             }
             val rankedLikes = LocalRecommendationEngine.rankTracks(
-                matchingLikes, favorites, recent, signals, limit = 12, profile = profile
+                matchingLikes, favorites, recentForRanking, signals, limit = 12, profile = profile
             )
+
+            val rediscover = if (isAll) {
+                LocalDiscovery.rediscover(taste.played, favorites, recent, System.currentTimeMillis())
+            } else emptyList()
 
             val matchingArtists = if (isAll) allArtists else if (tracks.isEmpty()) emptyList() else allArtists.filter { artist ->
                 val artistLower = artist.name.lowercase().trim()
@@ -982,6 +1052,7 @@ internal class DiscoveryCoordinator(
                 _homeMusicVideos.value = rankedVideos
                 _homeAlbumRecommendations.value = rankedAlbums
                 _homeLikedRecommendations.value = rankedLikes
+                _homeRediscover.value = rediscover
                 _visibleTopArtists.value = matchingArtists
                 _visibleRecentlyPlayed.value = matchingRecent
                 _visibleUserPlaylists.value = matchingPlaylists

@@ -36,6 +36,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Block
@@ -368,6 +369,7 @@ fun SettingsScreen(viewModel: AuraViewModel) {
     var showSponsorBlockCategoriesDialog by remember { mutableStateOf(false) }
     var showCacheLimitDialog by remember { mutableStateOf(false) }
     var showClearHistoryConfirm by remember { mutableStateOf(false) }
+    var showResetRecommendationsConfirm by remember { mutableStateOf(false) }
     var showClearDownloadsConfirm by remember { mutableStateOf(false) }
     var showAutoEqSheet by remember { mutableStateOf(false) }
     var showSleepTimerSheet by remember { mutableStateOf(false) }
@@ -901,6 +903,16 @@ fun SettingsScreen(viewModel: AuraViewModel) {
                     subtitle = "Save recently played tracks",
                     checked = recordListeningHistory,
                     onCheckedChange = { viewModel.setRecordListeningHistory(it) }
+                )
+
+                SettingsDivider()
+
+                ModernClickableRow(
+                    icon = Icons.Rounded.AutoAwesome,
+                    title = "Reset Recommendations",
+                    subtitle = "Start fresh. Favorites & playlists stay",
+                    onClick = { showResetRecommendationsConfirm = true },
+                    trailingContent = { }
                 )
 
                 SettingsDivider()
@@ -1933,6 +1945,40 @@ fun SettingsScreen(viewModel: AuraViewModel) {
                 TextButton(onClick = { showCacheLimitDialog = false }) {
                     Text("Cancel", color = auraColors.textSecondary)
                 }
+            },
+            containerColor = sheetContainerColor,
+            shape = RoundedCornerShape(16.dp)
+        )
+    }
+
+    // 9b. Reset Recommendations Confirmation Dialog
+    if (showResetRecommendationsConfirm) {
+        AlertDialog(
+            onDismissRequest = { showResetRecommendationsConfirm = false },
+            title = {
+                Text(text = "Reset recommendations?", color = auraColors.textPrimary, fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Text(
+                    text = "Aura will forget what it learned from your listening and rebuild your suggestions from scratch. " +
+                        "Your favorites, playlists, downloads and listening stats are kept.",
+                    color = auraColors.textSecondary,
+                    fontSize = 13.5.sp
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetRecommendationsConfirm = false }) {
+                    Text("Cancel", color = auraColors.textSecondary)
+                }
+            },
+            confirmButton = {
+                DialogAccentConfirmButton(
+                    label = "Reset",
+                    onClick = {
+                        viewModel.resetRecommendations()
+                        showResetRecommendationsConfirm = false
+                    }
+                )
             },
             containerColor = sheetContainerColor,
             shape = RoundedCornerShape(16.dp)

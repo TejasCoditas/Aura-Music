@@ -248,6 +248,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     val homeRecommendations: StateFlow<List<AuraTrack>> = discovery.homeRecommendations
     val homeAlbumRecommendations: StateFlow<List<AuraTrack>> = discovery.homeAlbumRecommendations
     val homeLikedRecommendations: StateFlow<List<AuraTrack>> = discovery.homeLikedRecommendations
+    val homeRediscover: StateFlow<List<AuraTrack>> = discovery.homeRediscover
     val isCategoryLoading: StateFlow<Boolean> = discovery.isCategoryLoading
     val communityPlaylists: StateFlow<List<YtmCommunityPlaylist>> = discovery.communityPlaylists
     val homeMusicVideos: StateFlow<List<AuraTrack>> = discovery.homeMusicVideos
@@ -443,6 +444,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     fun setAutoDownloadLikedSongs(enabled: Boolean) = settings.setAutoDownloadLikedSongs(enabled)
     fun setRecordListeningHistory(enabled: Boolean) = settings.setRecordListeningHistory(enabled)
     fun clearListeningHistory() = library.clearListeningHistory()
+    fun resetRecommendations() = discovery.resetRecommendations()
     fun setAutoCheckUpdates(enabled: Boolean) = settings.setAutoCheckUpdates(enabled)
     fun setReleaseNotificationsEnabled(enabled: Boolean) = settings.setReleaseNotificationsEnabled(enabled)
     fun toggleSponsorBlockCategory(category: String) = settings.toggleSponsorBlockCategory(category)

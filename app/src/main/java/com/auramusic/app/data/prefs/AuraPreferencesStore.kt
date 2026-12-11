@@ -63,6 +63,7 @@ class AuraPreferencesStore private constructor(context: Context) {
         val RECORD_LISTENING_HISTORY = booleanPreferencesKey("setting_record_listening_history")
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("setting_auto_check_updates")
         val RECOMMENDATION_SIGNALS = stringPreferencesKey("recommendation_signals")
+        val RECOMMENDATION_RESET_AT_MS = longPreferencesKey("recommendation_reset_at_ms")
         val EXPLORE_COVER_CACHE_JSON = stringPreferencesKey("explore_cover_cache_json")
         val SPOTIFY_RESOLVED_CACHE_JSON = stringPreferencesKey("spotify_resolved_cache_json")
         val SAVED_QUEUE_INDEX = intPreferencesKey("saved_queue_index")
