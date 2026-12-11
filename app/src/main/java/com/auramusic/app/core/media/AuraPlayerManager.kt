@@ -309,6 +309,7 @@ object AuraPlayerManager {
         if (exoPlayer != null) return
         val ctx = context.applicationContext
         appContext = ctx
+        com.auramusic.app.core.extractor.StreamUrlResolver.init(ctx)
 
         dspManager.loadFromStorage(ctx)
         val storage = AuraStorageRepository(ctx)

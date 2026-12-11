@@ -149,7 +149,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private val AUDIO_QUALITY_OPTIONS = listOf(
-    "Auto" to "Auto",
+    "Auto" to "Auto · Best on Wi-Fi, Medium on mobile data",
     "Max - best available" to "Max · Best available",
     "High Opus - 256kbps" to "High · Opus 256k",
     "High AAC - 256kbps" to "High · AAC 256k",

@@ -1,5 +1,7 @@
 package com.auramusic.app.core.extractor
 
+import android.content.Context
+import android.net.ConnectivityManager
 import android.util.Log
 import com.auramusic.app.domain.model.ResolvedVideoStream
 import dev.maxrave.pipepipe.extractor.NewPipe as PipePipe
@@ -204,10 +206,34 @@ internal object StreamUrlResolver {
         }
     }
 
-    private fun audioCacheKey(videoId: String, audioQuality: String): String = "$videoId|$audioQuality"
+    @Volatile
+    private var appContext: Context? = null
+
+    /** Lets "Auto" audio quality adapt to the network. Safe to call more than once. */
+    fun init(context: Context) {
+        appContext = context.applicationContext
+    }
+
+    private fun isMeteredNetwork(): Boolean = try {
+        (appContext?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager)
+            ?.isActiveNetworkMetered == true
+    } catch (_: Exception) {
+        false
+    }
+
+    /**
+     * "Auto" adapts to the network: unmetered (Wi-Fi etc.) keeps the best AAC stream,
+     * metered (mobile data) uses the Medium preset. Every other option is used exactly as chosen.
+     * Idempotent, so it is safe to apply to an already-resolved value.
+     */
+    private fun effectiveAudioQuality(audioQuality: String): String =
+        if (audioQuality == "Auto" && isMeteredNetwork()) "Medium - auto (mobile data)" else audioQuality
+
+    private fun audioCacheKey(videoId: String, audioQuality: String): String =
+        "$videoId|${effectiveAudioQuality(audioQuality)}"
 
     private fun videoCacheKey(videoId: String, videoQuality: String, audioQuality: String): String =
-        "$videoId|$videoQuality|$audioQuality"
+        "$videoId|$videoQuality|${effectiveAudioQuality(audioQuality)}"
 
     fun getCachedStream(videoId: String, audioQuality: String = "Auto"): ResolvedStream? {
         val key = audioCacheKey(videoId, audioQuality)
@@ -334,7 +360,7 @@ internal object StreamUrlResolver {
         mimeOf: (T) -> String?,
         bitrateOf: (T) -> Int
     ): List<T> {
-        val mode = parseAudioQualityMode(audioQuality)
+        val mode = parseAudioQualityMode(effectiveAudioQuality(audioQuality))
         val comparator = Comparator<T> { a, b ->
             val rankA = audioTrackRank(urlOf(a).orEmpty(), "en")
             val rankB = audioTrackRank(urlOf(b).orEmpty(), "en")
