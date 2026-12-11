@@ -1,6 +1,7 @@
 package com.auramusic.app.core.recommendations
 
 import com.auramusic.app.domain.model.AuraTrack
+import java.util.Calendar
 
 /** Lightweight per-device ranking. It needs no account, model download, or recommendation server. */
 object LocalRecommendationEngine {
@@ -10,9 +11,13 @@ object LocalRecommendationEngine {
         recentlyPlayed: List<AuraTrack>,
         interactionScores: Map<String, Float>,
         limit: Int = 40,
-        favorOfficialVideos: Boolean = false
+        favorOfficialVideos: Boolean = false,
+        profile: TasteProfile? = null,
+        hourOfDay: Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
     ): List<AuraTrack> {
         if (candidates.isEmpty()) return emptyList()
+        val activeProfile = profile?.takeUnless { it.isEmpty }
+        val timeBucket = TasteProfile.timeBucket(hourOfDay)
 
         val artistWeights = mutableMapOf<String, Float>()
         val genreWeights = mutableMapOf<String, Float>()
@@ -43,6 +48,7 @@ object LocalRecommendationEngine {
                 if (track.videoId in likedIds) score += 12f
                 if (track.videoId in recentIds) score -= 1.4f
                 if (favorOfficialVideos) score += videoQualityScore(track.title)
+                if (activeProfile != null) score += historyScore(track, activeProfile, timeBucket)
                 ScoredTrack(track, score)
             }.sortedByDescending { it.score }
 
@@ -72,7 +78,74 @@ object LocalRecommendationEngine {
                 }
             }
         }
-        return selected.take(limit).map { it.track }
+        val base = selected.take(limit)
+        val result = if (activeProfile != null) {
+            withDiscoverySlots(base, scored, selectedKeys, activeProfile, artistWeights.keys, limit)
+        } else {
+            base
+        }
+        return result.map { it.track }
+    }
+
+    /**
+     * Taste learned from the full listening log: long-term artist/genre/album affinity (time-decayed,
+     * skip-aware), what you tend to play at this time of day, and a penalty for songs on heavy repeat.
+     */
+    private fun historyScore(track: AuraTrack, profile: TasteProfile, timeBucket: Int): Float {
+        var score = 0f
+        val genre = normalize(track.genre)
+        splitArtists(track.artist).forEach { artist ->
+            score += profile.artistWeights[artist] ?: 0f
+            score += profile.contextArtistWeight(timeBucket, artist)
+        }
+        score += (profile.genreWeights[genre] ?: 0f) * 0.5f
+        score += profile.contextGenreWeight(timeBucket, genre)
+        score += (profile.albumWeights[normalize(track.album)] ?: 0f) * 0.3f
+        val recentPlays = profile.recentPlayCounts[track.videoId] ?: 0
+        if (recentPlays >= 2) score -= ((recentPlays - 1) * 0.8f).coerceAtMost(3.5f)
+        return score
+    }
+
+    /**
+     * Reserve roughly 20% of the shelf for artists you have not heard yet whose genre matches your top
+     * genres, so the feed does not collapse into a filter bubble. Discovery picks are spread through the
+     * shelf instead of being pushed to the bottom.
+     */
+    private fun withDiscoverySlots(
+        base: List<ScoredTrack>,
+        scored: List<ScoredTrack>,
+        selectedKeys: Set<String>,
+        profile: TasteProfile,
+        recentOrFavoriteArtists: Set<String>,
+        limit: Int
+    ): List<ScoredTrack> {
+        val slots = if (limit >= 5) (limit * 0.2f).toInt().coerceAtLeast(1) else 0
+        if (slots == 0) return base
+
+        val topGenres = profile.topGenres(5).toSet()
+        if (topGenres.isEmpty()) return base
+        fun isDiscovery(item: ScoredTrack): Boolean {
+            val lead = splitArtists(item.track.artist).firstOrNull() ?: return false
+            return !profile.knowsArtist(lead) && lead !in recentOrFavoriteArtists &&
+                normalize(item.track.genre) in topGenres
+        }
+
+        val inShelf = base.filter(::isDiscovery)
+        if (inShelf.size >= slots) return base
+
+        val shelfArtists = base.mapNotNullTo(mutableSetOf()) { splitArtists(it.track.artist).firstOrNull() }
+        val extras = scored
+            .filter { songIdentityKey(it.track) !in selectedKeys && isDiscovery(it) }
+            .distinctBy { splitArtists(it.track.artist).firstOrNull() }
+            .filter { splitArtists(it.track.artist).firstOrNull() !in shelfArtists }
+            .take(slots - inShelf.size)
+        if (extras.isEmpty()) return base
+
+        val discovery = inShelf + extras
+        val regular = base.filterNot(::isDiscovery).take((limit - discovery.size).coerceAtLeast(0))
+        val out = regular.toMutableList()
+        discovery.forEachIndexed { i, item -> out.add((3 + 5 * i).coerceAtMost(out.size), item) }
+        return out.take(limit)
     }
 
     fun songIdentityKey(track: AuraTrack): String {
@@ -133,13 +206,13 @@ object LocalRecommendationEngine {
         return score
     }
 
-    private fun splitArtists(value: String): List<String> = value
+    internal fun splitArtists(value: String): List<String> = value
         .lowercase()
         .split(Regex("\\s*(?:,|;|/|&|\\bfeat\\.?\\b|\\bft\\.?\\b|\\bx\\b|\\bwith\\b)\\s*"))
         .map(::normalize)
         .filter(String::isNotBlank)
 
-    private fun normalize(value: String): String = value.lowercase()
+    internal fun normalize(value: String): String = value.lowercase()
         .replace(Regex("[^\\p{L}\\p{N} ]"), " ")
         .replace(Regex("\\s+"), " ")
         .trim()

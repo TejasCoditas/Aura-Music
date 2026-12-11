@@ -213,4 +213,127 @@ class LocalRecommendationEngineTest {
         )
         assertFalse(LocalRecommendationEngine.categoryMatches(track("m4"), emptyList()))
     }
+
+    // ---- History-aware ranking (TasteProfile) ----
+
+    private val now = 1_800_000_000_000L
+    private val dayMs = 86_400_000L
+
+    private fun event(
+        artist: String,
+        videoId: String = "v_$artist",
+        genre: String = "Rock",
+        ageDays: Double = 0.0,
+        hour: Int = 12,
+        playedMs: Long = 210_000L,
+        completed: Boolean = true
+    ) = ListeningEvent(
+        videoId = videoId,
+        artist = artist,
+        genre = genre,
+        album = "",
+        timestampMs = now - (ageDays * dayMs).toLong(),
+        hourOfDay = hour,
+        durationPlayedMs = playedMs,
+        durationSeconds = 210,
+        completed = completed
+    )
+
+    private fun rank(
+        candidates: List<AuraTrack>,
+        events: List<ListeningEvent>,
+        limit: Int = 10,
+        hour: Int = 12
+    ) = LocalRecommendationEngine.rankTracks(
+        candidates = candidates,
+        favorites = emptyList(),
+        recentlyPlayed = emptyList(),
+        interactionScores = emptyMap(),
+        limit = limit,
+        profile = TasteProfile.build(events, now),
+        hourOfDay = hour
+    ).map { it.videoId }
+
+    @Test
+    fun tasteProfile_emptyHistoryLeavesRankingUnchanged() {
+        val candidates = listOf(track("a", artist = "A"), track("b", artist = "B"))
+        val plain = LocalRecommendationEngine.rankTracks(candidates, emptyList(), emptyList(), emptyMap())
+        val withEmpty = LocalRecommendationEngine.rankTracks(
+            candidates, emptyList(), emptyList(), emptyMap(), profile = TasteProfile.EMPTY
+        )
+        assertTrue(TasteProfile.EMPTY.isEmpty)
+        assertEquals(plain.map { it.videoId }, withEmpty.map { it.videoId })
+    }
+
+    @Test
+    fun tasteProfile_recentListeningOutweighsOldListening() {
+        val oldFavorite = track("old", artist = "Old Artist")
+        val newFavorite = track("new", artist = "New Artist")
+        val events = List(10) { event("Old Artist", ageDays = 150.0) } +
+            List(10) { event("New Artist", ageDays = 1.0) }
+
+        assertEquals(listOf("new", "old"), rank(listOf(oldFavorite, newFavorite), events))
+    }
+
+    @Test
+    fun tasteProfile_earlySkipsPushArtistDown() {
+        val skipped = track("s", artist = "Skipped Artist")
+        val neutral = track("n", artist = "Neutral Artist")
+        val events = List(8) { event("Skipped Artist", playedMs = 8_000L, completed = false) }
+
+        assertEquals(listOf("n", "s"), rank(listOf(skipped, neutral), events))
+    }
+
+    @Test
+    fun tasteProfile_fullListensBeatPartialListens() {
+        val full = track("full", artist = "Full Artist")
+        val partial = track("part", artist = "Partial Artist")
+        val events = List(10) { event("Full Artist") } +
+            List(10) { event("Partial Artist", playedMs = 70_000L, completed = false) }
+
+        assertEquals(listOf("full", "part"), rank(listOf(partial, full), events))
+    }
+
+    @Test
+    fun tasteProfile_timeOfDayFavorsWhatYouPlayAtThatHour() {
+        val morning = track("m", artist = "Morning Artist")
+        val night = track("n", artist = "Night Artist")
+        val events = List(10) { event("Morning Artist", hour = 8) } +
+            List(10) { event("Night Artist", hour = 23) }
+
+        assertEquals("m", rank(listOf(night, morning), events, hour = 8).first())
+        assertEquals("n", rank(listOf(morning, night), events, hour = 23).first())
+    }
+
+    @Test
+    fun tasteProfile_penalizesSongsOnHeavyRepeat() {
+        val overplayed = track("over", artist = "Same Artist")
+        val fresh = track("fresh", artist = "Same Artist")
+        val events = List(5) { event("Same Artist", videoId = "over", ageDays = 0.1) }
+
+        assertEquals(listOf("fresh", "over"), rank(listOf(overplayed, fresh), events))
+    }
+
+    @Test
+    fun tasteProfile_reservesSlotForNewArtistInTopGenres() {
+        val known = (1..8).map { track("k$it", artist = "Known $it", genre = "Rock") }
+        val newcomer = track("u1", artist = "Newcomer", genre = "Rock")
+        val offGenre = track("u2", artist = "Stranger", genre = "Jazz")
+        val events = (1..8).flatMap { i -> List(4) { event("Known $i") } }
+
+        val ranked = rank(known + newcomer + offGenre, events, limit = 5)
+
+        assertEquals(5, ranked.size)
+        assertTrue("new Rock artist should get a discovery slot", "u1" in ranked)
+        assertFalse("off-genre unknown artist should not", "u2" in ranked)
+    }
+
+    @Test
+    fun tasteProfile_fewEventsCarryLessWeightThanManyEvents() {
+        val few = TasteProfile.build(listOf(event("Solo")), now)
+        val many = TasteProfile.build(List(40) { event("Solo") }, now)
+
+        assertTrue((few.artistWeights["solo"] ?: 0f) > 0f)
+        assertTrue((many.artistWeights["solo"] ?: 0f) > (few.artistWeights["solo"] ?: 0f))
+    }
 }

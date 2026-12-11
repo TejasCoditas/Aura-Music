@@ -9,7 +9,9 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.auramusic.app.core.recommendations.ListeningEvent
 import com.auramusic.app.core.recommendations.LocalRecommendationEngine
+import com.auramusic.app.core.recommendations.TasteProfile
 import com.auramusic.app.data.db.AuraDatabase
 import com.auramusic.app.data.db.LocalPlaylistEntity
 import com.auramusic.app.data.db.LyricsOffsetEntity
@@ -665,6 +667,28 @@ class AuraStorageRepository @JvmOverloads constructor(
 
     fun queryPlaybackEventsSince(sinceMs: Long): List<PlaybackEventEntity> = runBlocking(Dispatchers.IO) {
         db.playbackEventDao().querySince(sinceMs)
+    }
+
+    /**
+     * Builds the on-device taste profile from the playback log. Returns [TasteProfile.EMPTY] when the
+     * user turned off listening-history recording, so ranking falls back to favorites/recents only.
+     */
+    fun loadTasteProfile(nowMs: Long = System.currentTimeMillis()): TasteProfile {
+        if (!loadRecordListeningHistory()) return TasteProfile.EMPTY
+        val events = queryPlaybackEventsSince(nowMs - TASTE_PROFILE_WINDOW_MS).map {
+            ListeningEvent(
+                videoId = it.videoId,
+                artist = it.artist,
+                genre = it.genre,
+                album = it.album,
+                timestampMs = it.timestampMs,
+                hourOfDay = it.hourOfDay,
+                durationPlayedMs = it.durationPlayedMs,
+                durationSeconds = it.durationSeconds,
+                completed = it.completed
+            )
+        }
+        return TasteProfile.build(events, nowMs)
     }
 
     fun recordTrackPlay(track: AuraTrack): ListeningStats {
@@ -1574,6 +1598,8 @@ class AuraStorageRepository @JvmOverloads constructor(
     private companion object {
         const val LEGACY_PREFS_NAME = "aura_music_storage"
         const val RECENT_LIMIT = 30
+        /** Older plays carry <2% weight with a 30-day half-life, so don't load them. */
+        const val TASTE_PROFILE_WINDOW_MS = 180L * 24 * 60 * 60 * 1000
         val migrationLock = Any()
 
         val KEY_THEME_MODE = stringPreferencesKey("setting_theme_mode")

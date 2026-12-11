@@ -5,6 +5,7 @@ import android.util.Log
 import com.auramusic.app.core.extractor.ArtistEditorialRepository
 import com.auramusic.app.core.extractor.SimpMusicExtractorEngine
 import com.auramusic.app.core.recommendations.LocalRecommendationEngine
+import com.auramusic.app.core.recommendations.TasteProfile
 import com.auramusic.app.data.AuraStorageRepository
 import com.auramusic.app.domain.model.ArtistCarouselItem
 import com.auramusic.app.domain.model.ArtistDetail
@@ -88,6 +89,24 @@ internal class DiscoveryCoordinator(
 
     private val _categoryShelves = MutableStateFlow<List<YtmMoodShelf>>(emptyList())
     val categoryShelves: StateFlow<List<YtmMoodShelf>> = _categoryShelves.asStateFlow()
+
+    @Volatile private var tasteProfileCache: TasteProfile? = null
+    @Volatile private var tasteProfileBuiltAtMs = 0L
+    private val tasteProfileTtlMs = 90_000L
+
+    /** Taste profile from the playback log, cached briefly because recommendations recompute often. */
+    private suspend fun currentTasteProfile(): TasteProfile = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val cached = tasteProfileCache
+        if (cached != null && now - tasteProfileBuiltAtMs < tasteProfileTtlMs) {
+            cached
+        } else {
+            storage.loadTasteProfile(now).also {
+                tasteProfileCache = it
+                tasteProfileBuiltAtMs = now
+            }
+        }
+    }
 
     private val _homeRecommendations = MutableStateFlow<List<AuraTrack>>(emptyList())
     val homeRecommendations: StateFlow<List<AuraTrack>> = _homeRecommendations.asStateFlow()
@@ -890,7 +909,8 @@ internal class DiscoveryCoordinator(
                 favorites = library.favorites.value,
                 recentlyPlayed = library.recentlyPlayed.value,
                 interactionScores = storage.loadRecommendationInteractionScores(),
-                limit = 3
+                limit = 3,
+                profile = currentTasteProfile()
             )
             fetchedByCategory["Made For You"] = madeForYou
             publishArtworkFanPools()
@@ -913,16 +933,19 @@ internal class DiscoveryCoordinator(
             val allArtists = _topArtists.value
             val allPlaylists = library.playlists.value
             val signals = withContext(Dispatchers.IO) { storage.loadRecommendationInteractionScores() }
+            val profile = currentTasteProfile()
             val isAll = _activeCategory.value == "All"
             val tracks = if (isAll) rawHomeTracks else rawCategoryTracks
             val videos = if (isAll) rawHomeVideos else rawCategoryVideos
             val albums = if (isAll) rawHomeAlbums else rawCategoryAlbums
-            val personalizedTracks = LocalRecommendationEngine.rankTracks(tracks, favorites, recent, signals, limit = 40)
+            val personalizedTracks = LocalRecommendationEngine.rankTracks(
+                tracks, favorites, recent, signals, limit = 40, profile = profile
+            )
             val rankedVideos = LocalRecommendationEngine.rankTracks(
-                videos, favorites, recent, signals, limit = 20, favorOfficialVideos = true
+                videos, favorites, recent, signals, limit = 20, favorOfficialVideos = true, profile = profile
             )
             val rankedAlbums = LocalRecommendationEngine.rankTracks(
-                albums, favorites, recent, signals, limit = 16
+                albums, favorites, recent, signals, limit = 16, profile = profile
             )
 
             val (candidateArtists, candidateGenres) = if (isAll) {
@@ -935,7 +958,7 @@ internal class DiscoveryCoordinator(
                 LocalRecommendationEngine.categoryMatches(it, candidateArtists, candidateGenres)
             }
             val rankedLikes = LocalRecommendationEngine.rankTracks(
-                matchingLikes, favorites, recent, signals, limit = 12
+                matchingLikes, favorites, recent, signals, limit = 12, profile = profile
             )
 
             val matchingArtists = if (isAll) allArtists else if (tracks.isEmpty()) emptyList() else allArtists.filter { artist ->
