@@ -303,10 +303,12 @@ internal object StreamUrlResolver {
     }
 
     private enum class AudioQualityMode {
-        AUTO, HIGH_OPUS, HIGH_AAC, MEDIUM, LOW
+        AUTO, MAX, DATA_SAVER, HIGH_OPUS, HIGH_AAC, MEDIUM, LOW
     }
 
     private fun parseAudioQualityMode(audioQuality: String): AudioQualityMode = when {
+        audioQuality.startsWith("Max", ignoreCase = true) -> AudioQualityMode.MAX
+        audioQuality.startsWith("Data Saver", ignoreCase = true) -> AudioQualityMode.DATA_SAVER
         audioQuality.contains("Opus", ignoreCase = true) -> AudioQualityMode.HIGH_OPUS
         audioQuality.contains("AAC", ignoreCase = true) -> AudioQualityMode.HIGH_AAC
         audioQuality.contains("Medium", ignoreCase = true) -> AudioQualityMode.MEDIUM
@@ -346,6 +348,17 @@ internal object StreamUrlResolver {
             val opusB = isOpusStream(suffixOf(b), mimeOf(b))
 
             when (mode) {
+                // Best available: highest bitrate of any codec; on a tie prefer AAC.
+                AudioQualityMode.MAX -> {
+                    if (brA != brB) return@Comparator brB.compareTo(brA)
+                    m4aB.compareTo(m4aA)
+                }
+                // Lowest available bitrate (unknown bitrate sorts last).
+                AudioQualityMode.DATA_SAVER -> {
+                    val effA = if (brA > 0) brA else Int.MAX_VALUE
+                    val effB = if (brB > 0) brB else Int.MAX_VALUE
+                    effA.compareTo(effB)
+                }
                 AudioQualityMode.HIGH_OPUS -> {
                     if (opusA != opusB) return@Comparator if (opusA) -1 else 1
                     brB.compareTo(brA)

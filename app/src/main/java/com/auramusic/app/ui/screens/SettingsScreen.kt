@@ -150,10 +150,12 @@ import kotlin.math.roundToInt
 
 private val AUDIO_QUALITY_OPTIONS = listOf(
     "Auto" to "Auto",
+    "Max - best available" to "Max · Best available",
     "High Opus - 256kbps" to "High · Opus 256k",
     "High AAC - 256kbps" to "High · AAC 256k",
     "Medium - 128-160kbps" to "Medium · 160k",
-    "Low - 66-96kbps" to "Low · 96k"
+    "Low - 66-96kbps" to "Low · 96k",
+    "Data Saver - lowest available" to "Data Saver · Lowest"
 )
 
 private val VIDEO_QUALITY_OPTIONS = listOf(
