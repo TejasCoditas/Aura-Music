@@ -1101,6 +1101,14 @@ class AuraStorageRepository @JvmOverloads constructor(
     fun loadMainLyricsProvider(): String =
         prefsStore.getString(AuraPreferencesStore.Keys.MAIN_LYRICS_PROVIDER, "SimpMusic") ?: "SimpMusic"
 
+    /** ISO code of the preferred lyrics language; blank = original as published. */
+    fun loadLyricsLanguage(): String =
+        prefsStore.getString(KEY_LYRICS_LANGUAGE, "") ?: ""
+
+    fun saveLyricsLanguage(code: String) {
+        prefsStore.putString(KEY_LYRICS_LANGUAGE, code)
+    }
+
     fun saveMainLyricsProvider(provider: String) {
         prefsStore.putString(AuraPreferencesStore.Keys.MAIN_LYRICS_PROVIDER, provider)
     }
@@ -1695,6 +1703,7 @@ class AuraStorageRepository @JvmOverloads constructor(
         val KEY_AI_API_KEY = stringPreferencesKey("setting_ai_api_key")
         val KEY_AI_MODEL_ID = stringPreferencesKey("setting_ai_model_id")
         val KEY_AI_BASE_URL = stringPreferencesKey("setting_ai_base_url")
+        val KEY_LYRICS_LANGUAGE = stringPreferencesKey("setting_lyrics_language")
         val KEY_AI_TARGET_LANGUAGE = stringPreferencesKey("setting_ai_target_language")
         val KEY_AI_TRANSLATION_ENABLED = booleanPreferencesKey("setting_ai_translation_enabled")
         val KEY_SMART_DOWNLOADS_ENABLED = booleanPreferencesKey("setting_smart_downloads_enabled")

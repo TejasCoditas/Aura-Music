@@ -51,6 +51,9 @@ internal class SettingsCoordinator(
         SimpMusicLyricsRepository.setEnabledRomanizationLanguages(_romanizationLanguages.value)
     }
 
+    private val _lyricsLanguage = MutableStateFlow(storage.loadLyricsLanguage())
+    val lyricsLanguage: StateFlow<String> = _lyricsLanguage.asStateFlow()
+
     private val _mainLyricsProvider = MutableStateFlow(storage.loadMainLyricsProvider())
     val mainLyricsProvider: StateFlow<String> = _mainLyricsProvider.asStateFlow()
 
@@ -210,6 +213,13 @@ internal class SettingsCoordinator(
         storage.saveMainLyricsProvider(provider)
         SimpMusicLyricsRepository.clearCache()
         onReloadLyricsForProvider(provider)
+    }
+
+    fun setLyricsLanguage(code: String) {
+        _lyricsLanguage.value = code
+        storage.saveLyricsLanguage(code)
+        SimpMusicLyricsRepository.clearCache()
+        onReloadLyricsForProvider(_mainLyricsProvider.value)
     }
 
     fun setDefaultLyricsOffsetMs(offsetMs: Int) {

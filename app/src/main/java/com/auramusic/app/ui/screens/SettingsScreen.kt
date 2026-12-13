@@ -120,6 +120,9 @@ import androidx.compose.ui.unit.sp
 import coil.Coil
 import com.auramusic.app.R
 import com.auramusic.app.core.lyrics.AiLyricsTranslator
+import com.auramusic.app.core.lyrics.LyricsLanguage
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import com.auramusic.app.core.media.AutoEqProfiles
 import com.auramusic.app.core.media.StreamNetworkKind
 import com.auramusic.app.core.media.StreamQualityTier
@@ -277,6 +280,7 @@ fun SettingsScreen(viewModel: AuraViewModel) {
     val showRomanized by viewModel.showRomanizedLyrics.collectAsState()
     val romanizationLanguages by viewModel.romanizationLanguages.collectAsState()
     val mainLyricsProvider by viewModel.mainLyricsProvider.collectAsState()
+    val lyricsLanguage by viewModel.lyricsLanguage.collectAsState()
     val defaultLyricsOffsetMs by viewModel.defaultLyricsOffsetMs.collectAsState()
     val autoDownloadLiked by viewModel.autoDownloadLikedSongs.collectAsState()
     val recordListeningHistory by viewModel.recordListeningHistory.collectAsState()
@@ -376,6 +380,7 @@ fun SettingsScreen(viewModel: AuraViewModel) {
     var showVideoQualityDialog by remember { mutableStateOf(false) }
     var showReverbDialog by remember { mutableStateOf(false) }
     var showLyricsProviderDialog by remember { mutableStateOf(false) }
+    var showLyricsLanguageDialog by remember { mutableStateOf(false) }
     var showLyricsOffsetDialog by remember { mutableStateOf(false) }
     var showRomanizationDialog by remember { mutableStateOf(false) }
     var showSponsorBlockCategoriesDialog by remember { mutableStateOf(false) }
@@ -702,6 +707,16 @@ fun SettingsScreen(viewModel: AuraViewModel) {
                     title = "Lyrics Provider",
                     subtitle = mainLyricsProvider,
                     onClick = { showLyricsProviderDialog = true },
+                    trailingContent = { SettingsChevron() }
+                )
+
+                SettingsDivider()
+
+                ModernClickableRow(
+                    icon = Icons.Rounded.Translate,
+                    title = "Lyrics Language",
+                    subtitle = if (lyricsLanguage.isBlank()) "Original (as published)" else LyricsLanguage.labelFor(lyricsLanguage),
+                    onClick = { showLyricsLanguageDialog = true },
                     trailingContent = { SettingsChevron() }
                 )
 
@@ -1775,6 +1790,68 @@ fun SettingsScreen(viewModel: AuraViewModel) {
             },
             confirmButton = {
                 TextButton(onClick = { showLyricsProviderDialog = false }) {
+                    Text("Cancel", color = auraColors.textSecondary)
+                }
+            },
+            containerColor = sheetContainerColor,
+            shape = RoundedCornerShape(16.dp)
+        )
+    }
+
+    // Lyrics Language Dialog
+    if (showLyricsLanguageDialog) {
+        AlertDialog(
+            onDismissRequest = { showLyricsLanguageDialog = false },
+            title = {
+                Text(text = "Lyrics Language", color = auraColors.textPrimary, fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "Looks for lyrics in this language across all providers and falls back to the original if none exist.",
+                        color = auraColors.textSecondary,
+                        fontSize = 12.sp
+                    )
+                    LyricsLanguage.OPTIONS.forEach { option ->
+                        val isSelected = lyricsLanguage.equals(option.code, ignoreCase = true)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    viewModel.setLyricsLanguage(option.code)
+                                    showLyricsLanguageDialog = false
+                                }
+                                .padding(vertical = 8.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = isSelected,
+                                onClick = {
+                                    viewModel.setLyricsLanguage(option.code)
+                                    showLyricsLanguageDialog = false
+                                },
+                                colors = RadioButtonDefaults.colors(
+                                    selectedColor = auraColors.accent,
+                                    unselectedColor = auraColors.textSecondary
+                                )
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = option.label,
+                                color = if (isSelected) accentTextOnSurface else auraColors.textPrimary,
+                                fontSize = 13.5.sp,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showLyricsLanguageDialog = false }) {
                     Text("Cancel", color = auraColors.textSecondary)
                 }
             },

@@ -294,6 +294,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     val showRomanizedLyrics: StateFlow<Boolean> = playback.showRomanizedLyrics
     val romanizationLanguages: StateFlow<Set<String>> = settings.romanizationLanguages
     val mainLyricsProvider: StateFlow<String> = settings.mainLyricsProvider
+    val lyricsLanguage: StateFlow<String> = settings.lyricsLanguage
     val defaultLyricsOffsetMs: StateFlow<Int> = settings.defaultLyricsOffsetMs
     val autoDownloadLikedSongs: StateFlow<Boolean> = settings.autoDownloadLikedSongs
     val recordListeningHistory: StateFlow<Boolean> = settings.recordListeningHistory
@@ -440,6 +441,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleRomanizationLanguage(language: String) = settings.toggleRomanizationLanguage(language)
     fun setRomanizationLanguages(languages: Set<String>) = settings.setRomanizationLanguages(languages)
     fun setMainLyricsProvider(provider: String) = settings.setMainLyricsProvider(provider)
+    fun setLyricsLanguage(code: String) = settings.setLyricsLanguage(code)
     fun setDefaultLyricsOffsetMs(offsetMs: Int) = settings.setDefaultLyricsOffsetMs(offsetMs)
     fun setAutoDownloadLikedSongs(enabled: Boolean) = settings.setAutoDownloadLikedSongs(enabled)
     fun setRecordListeningHistory(enabled: Boolean) = settings.setRecordListeningHistory(enabled)

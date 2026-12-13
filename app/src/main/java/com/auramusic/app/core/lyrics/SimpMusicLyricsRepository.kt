@@ -53,11 +53,12 @@ object SimpMusicLyricsRepository {
         title: String,
         artist: String,
         durationSeconds: Int,
-        preferredProvider: String = "SimpMusic"
+        preferredProvider: String = "SimpMusic",
+        preferredLanguage: String = ""
     ): LyricsData =
         withContext(Dispatchers.IO) {
             val activeLanguages = currentEnabledLanguages
-            val cacheKey = "${videoId}_$preferredProvider"
+            val cacheKey = "${videoId}_${preferredProvider}_${preferredLanguage.lowercase()}"
             lyricsCache[cacheKey]?.let { cached ->
                 if (cached.languages == activeLanguages) {
                     return@withContext cached.data
@@ -81,24 +82,34 @@ object SimpMusicLyricsRepository {
                     listOf("SimpMusic", "LRCLIB", "BetterLyrics", "YouTube")
             }
 
+            // When a language is requested, a provider result in another language is kept only as a
+            // fallback while the remaining providers are tried for a better match.
+            var fallback: LyricsData? = null
             for (provider in providerOrder) {
                 val resolved = when (provider) {
-                    "SimpMusic" -> fetchFromSimpMusicApi(videoId, activeLanguages)
-                    "LRCLIB" -> fetchFromLrcLib(videoId, title, artist, durationSeconds, activeLanguages)
+                    "SimpMusic" -> fetchFromSimpMusicApi(videoId, activeLanguages, preferredLanguage)
+                    "LRCLIB" -> fetchFromLrcLib(videoId, title, artist, durationSeconds, activeLanguages, preferredLanguage)
                     "BetterLyrics" -> BetterLyricsProvider.fetchBetterLyrics(
                         videoId = videoId,
                         title = cleanTitle,
                         artist = cleanArtist,
                         durationSeconds = durationSeconds
                     )?.let { applyRomanization(it, activeLanguages) }
-                    "YouTube" -> BetterLyricsProvider.fetchYouTubeCaptions(videoId)
+                    "YouTube" -> BetterLyricsProvider.fetchYouTubeCaptions(videoId, preferredLanguage)
                         ?.let { applyRomanization(it, activeLanguages) }
                     else -> null
                 }
                 if (resolved != null) {
-                    lyricsCache[cacheKey] = CachedLyricsEntry(resolved, activeLanguages)
-                    return@withContext resolved
+                    if (LyricsLanguage.matches(resolved, preferredLanguage)) {
+                        lyricsCache[cacheKey] = CachedLyricsEntry(resolved, activeLanguages)
+                        return@withContext resolved
+                    }
+                    if (fallback == null) fallback = resolved
                 }
+            }
+            if (fallback != null) {
+                lyricsCache[cacheKey] = CachedLyricsEntry(fallback, activeLanguages)
+                return@withContext fallback
             }
 
             LyricsData(
@@ -160,7 +171,8 @@ object SimpMusicLyricsRepository {
 
     private fun fetchFromSimpMusicApi(
         videoId: String,
-        enabledLanguages: Set<String>
+        enabledLanguages: Set<String>,
+        preferredLanguage: String
     ): LyricsData? {
         return try {
             val req = Request.Builder()
@@ -176,15 +188,17 @@ object SimpMusicLyricsRepository {
                 val dataArr = root.optJSONArray("data") ?: return null
                 if (dataArr.length() == 0) return null
 
-                // Pick item with richSyncLyrics first, otherwise syncedLyrics
-                var bestObj: JSONObject = dataArr.getJSONObject(0)
-                for (i in 0 until dataArr.length()) {
-                    val item = dataArr.getJSONObject(i)
-                    if (item.optString("richSyncLyrics").isNotBlank()) {
-                        bestObj = item
-                        break
-                    }
+                // The API can return several versions of a song. Prefer one in the requested
+                // language, then richSyncLyrics, otherwise the first item.
+                val items = List(dataArr.length()) { dataArr.getJSONObject(it) }
+                val pool = if (preferredLanguage.isBlank()) items else {
+                    items.filter { item ->
+                        val text = item.optString("syncedLyrics").ifBlank { item.optString("plainLyric") }
+                        LyricsLanguage.matches(unescapeLyricsHtml(text), preferredLanguage)
+                    }.ifEmpty { items }
                 }
+                val bestObj: JSONObject = pool.firstOrNull { it.optString("richSyncLyrics").isNotBlank() }
+                    ?: pool.first()
 
                 val richLrc = unescapeLyricsHtml(bestObj.optString("richSyncLyrics"))
                 val syncedLrc = unescapeLyricsHtml(bestObj.optString("syncedLyrics"))
@@ -217,7 +231,8 @@ object SimpMusicLyricsRepository {
         title: String,
         artist: String,
         durationSeconds: Int,
-        enabledLanguages: Set<String>
+        enabledLanguages: Set<String>,
+        preferredLanguage: String
     ): LyricsData? {
         return try {
             val cleanTitle = normalizeLyricsTitle(title, artist)
@@ -231,9 +246,9 @@ object SimpMusicLyricsRepository {
                 if (durationSeconds > 0) put("duration", durationSeconds.toString())
             }
             // LRCLIB's signature endpoint uses track + artist + duration for precise matching.
-            fetchLrcLibRecord("https://lrclib.net/api/get?${encodeQuery(params)}")?.let { record ->
-                return record.toLyricsData(videoId, "LRCLIB Exact Match", enabledLanguages)
-            }
+            val exact = fetchLrcLibRecord("https://lrclib.net/api/get?${encodeQuery(params)}")
+                ?.toLyricsData(videoId, "LRCLIB Exact Match", enabledLanguages)
+            if (exact != null && LyricsLanguage.matches(exact, preferredLanguage)) return exact
 
             // Search with structured metadata first. Some YouTube uploads use channel names or
             // decorated titles, so also retry the normalized title without trusting the uploader.
@@ -248,13 +263,21 @@ object SimpMusicLyricsRepository {
                 fetchLrcLibSearch(queryParams)
             }.distinctBy { it.optString("id").ifBlank { it.optString("trackName") + it.optString("artistName") } }
 
-            val chosen = candidates
+            val ranked = candidates
                 .map { it to lyricsMatchScore(it, cleanTitle, cleanArtist, durationSeconds) }
                 .filter { (_, score) -> score > 0 }
-                .maxByOrNull { (_, score) -> score }
-                ?.first ?: return null
+                .sortedByDescending { (_, score) -> score }
+            val topScore = ranked.firstOrNull()?.second ?: return exact
 
-            chosen.toLyricsData(videoId, "LRCLIB Search", enabledLanguages)
+            // Among near-equally good matches (same song, different language versions), take the
+            // first one written in the requested language; otherwise the best-scoring record.
+            if (preferredLanguage.isNotBlank()) {
+                ranked.filter { (_, score) -> score >= topScore - 30 }.forEach { (candidate, _) ->
+                    val data = candidate.toLyricsData(videoId, "LRCLIB Search", enabledLanguages)
+                    if (data != null && LyricsLanguage.matches(data, preferredLanguage)) return data
+                }
+            }
+            exact ?: ranked.first().first.toLyricsData(videoId, "LRCLIB Search", enabledLanguages)
         } catch (e: Exception) {
             null
         }

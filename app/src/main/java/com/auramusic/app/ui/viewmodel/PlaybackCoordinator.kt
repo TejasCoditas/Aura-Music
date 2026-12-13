@@ -7,6 +7,7 @@ import com.auramusic.app.core.comments.YouTubeCommentsRepository
 import com.auramusic.app.core.extractor.SimpMusicExtractorEngine
 import com.auramusic.app.core.integrations.DiscordRpcManager
 import com.auramusic.app.core.integrations.LastfmScrobbler
+import com.auramusic.app.core.lyrics.LyricsLanguage
 import com.auramusic.app.core.lyrics.SimpMusicLyricsRepository
 import com.auramusic.app.core.media.AudioOutputDevice
 import com.auramusic.app.core.media.AudioOutputRouter
@@ -249,12 +250,14 @@ internal class PlaybackCoordinator(
                         }
                         val cleanTitle = SimpMusicExtractorEngine.cleanSongTitleForVideoSearch(canonicalTrack.title, canonicalTrack.artist)
                         val cleanArtist = SimpMusicExtractorEngine.primaryArtistName(canonicalTrack.artist)
-                        offlineLyrics ?: SimpMusicLyricsRepository.getLyrics(
+                        val wantedLang = settings.lyricsLanguage.value
+                        offlineLyrics?.takeIf { LyricsLanguage.matches(it, wantedLang) } ?: SimpMusicLyricsRepository.getLyrics(
                             videoId = canonicalVid,
                             title = cleanTitle.ifBlank { canonicalTrack.title },
                             artist = cleanArtist.ifBlank { canonicalTrack.artist },
                             durationSeconds = canonicalTrack.durationSeconds,
-                            preferredProvider = settings.mainLyricsProvider.value
+                            preferredProvider = settings.mainLyricsProvider.value,
+                            preferredLanguage = wantedLang
                         )?.also { fetched ->
                             if (library.isTrackDownloaded(canonicalVid) || library.isTrackDownloaded(track.videoId)) {
                                 storage.saveOfflineLyrics(track.videoId, fetched)
@@ -646,7 +649,8 @@ internal class PlaybackCoordinator(
                 title = cleanTitle.ifBlank { track.title },
                 artist = cleanArtist.ifBlank { track.artist },
                 durationSeconds = track.durationSeconds,
-                preferredProvider = provider
+                preferredProvider = provider,
+                preferredLanguage = settings.lyricsLanguage.value
             )
         }
     }

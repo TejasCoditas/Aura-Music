@@ -281,11 +281,15 @@ object BetterLyricsProvider {
     /**
      * Fetches YouTube timedtext XML captions for [videoId] as a fallback lyrics provider.
      */
-    suspend fun fetchYouTubeCaptions(videoId: String): LyricsData? = withContext(Dispatchers.IO) {
+    suspend fun fetchYouTubeCaptions(
+        videoId: String,
+        languageCode: String = ""
+    ): LyricsData? = withContext(Dispatchers.IO) {
         if (videoId.isBlank()) return@withContext null
 
-        val captionTrackUrl = resolveCaptionTrackUrl(videoId)
-            ?: "https://www.youtube.com/api/timedtext?v=${URLEncoder.encode(videoId, "UTF-8")}&lang=en"
+        val lang = languageCode.trim().lowercase()
+        val captionTrackUrl = resolveCaptionTrackUrl(videoId, lang)
+            ?: "https://www.youtube.com/api/timedtext?v=${URLEncoder.encode(videoId, "UTF-8")}&lang=${lang.ifBlank { "en" }}"
 
         return@withContext try {
             val req = Request.Builder()
@@ -303,7 +307,11 @@ object BetterLyricsProvider {
         }
     }
 
-    private fun resolveCaptionTrackUrl(videoId: String): String? {
+    /**
+     * Picks a caption track. With a [languageCode], a human-made track in that language wins;
+     * if the video has none, the best track is requested with YouTube's `tlang` machine translation.
+     */
+    private fun resolveCaptionTrackUrl(videoId: String, languageCode: String): String? {
         return try {
             val payload = JSONObject().apply {
                 put("context", JSONObject().apply {
@@ -343,13 +351,25 @@ object BetterLyricsProvider {
                     val kind = track.optString("kind")
                     var score = 0
                     if (kind != "asr") score += 100
-                    if (lang.startsWith("en", ignoreCase = true)) score += 25
+                    if (languageCode.isBlank()) {
+                        if (lang.startsWith("en", ignoreCase = true)) score += 25
+                    } else if (lang.startsWith(languageCode, ignoreCase = true)) {
+                        score += 200
+                    }
                     if (score > bestScore) {
                         bestScore = score
                         chosen = track
                     }
                 }
-                chosen?.optString("baseUrl")?.takeIf { it.isNotBlank() }
+                val baseUrl = chosen?.optString("baseUrl")?.takeIf { it.isNotBlank() }
+                    ?: return@use null
+                val chosenLang = chosen?.optString("languageCode").orEmpty()
+                if (languageCode.isNotBlank() && !chosenLang.startsWith(languageCode, ignoreCase = true)) {
+                    val sep = if (baseUrl.contains("?")) "&" else "?"
+                    "$baseUrl${sep}tlang=${URLEncoder.encode(languageCode, "UTF-8")}"
+                } else {
+                    baseUrl
+                }
             }
         } catch (_: Exception) {
             null
