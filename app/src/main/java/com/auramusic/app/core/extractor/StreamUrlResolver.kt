@@ -1,7 +1,7 @@
 package com.auramusic.app.core.extractor
 
 import android.content.Context
-import android.net.ConnectivityManager
+import com.auramusic.app.core.media.AdaptiveAudioQuality
 import android.util.Log
 import com.auramusic.app.domain.model.ResolvedVideoStream
 import dev.maxrave.pipepipe.extractor.NewPipe as PipePipe
@@ -209,25 +209,19 @@ internal object StreamUrlResolver {
     @Volatile
     private var appContext: Context? = null
 
-    /** Lets "Auto" audio quality adapt to the network. Safe to call more than once. */
+    /** Starts network/throughput monitoring so "Auto" audio quality can adapt. Safe to call more than once. */
     fun init(context: Context) {
         appContext = context.applicationContext
-    }
-
-    private fun isMeteredNetwork(): Boolean = try {
-        (appContext?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager)
-            ?.isActiveNetworkMetered == true
-    } catch (_: Exception) {
-        false
+        AdaptiveAudioQuality.start(context)
     }
 
     /**
-     * "Auto" adapts to the network: unmetered (Wi-Fi etc.) keeps the best AAC stream,
-     * metered (mobile data) uses the Medium preset. Every other option is used exactly as chosen.
-     * Idempotent, so it is safe to apply to an already-resolved value.
+     * "Auto" adapts to the network (speed, stability) within the user's Wi-Fi / mobile-data limits;
+     * every other option is used exactly as chosen. Idempotent, so it is safe to apply to an
+     * already-resolved value (concrete presets are returned unchanged).
      */
     private fun effectiveAudioQuality(audioQuality: String): String =
-        if (audioQuality == "Auto" && isMeteredNetwork()) "Medium - auto (mobile data)" else audioQuality
+        AdaptiveAudioQuality.resolvePreference(audioQuality)
 
     private fun audioCacheKey(videoId: String, audioQuality: String): String =
         "$videoId|${effectiveAudioQuality(audioQuality)}"
@@ -566,10 +560,12 @@ internal object StreamUrlResolver {
      */
     suspend fun resolveStream(
         videoId: String,
-        audioQuality: String = "Auto"
+        requestedAudioQuality: String = "Auto"
     ): ResolvedStream = withContext(Dispatchers.IO) {
         initExtractors()
 
+        // Settle "Auto" into a concrete preset once, so one resolution never mixes tiers.
+        val audioQuality = effectiveAudioQuality(requestedAudioQuality)
         getCachedStream(videoId, audioQuality)?.let { return@withContext it }
 
         // Tier 1: PipePipeExtractor (SimpMusic)
@@ -644,9 +640,10 @@ internal object StreamUrlResolver {
     suspend fun resolveVideoStream(
         videoId: String,
         videoQuality: String = "Auto (1080p)",
-        audioQuality: String = "Auto"
+        requestedAudioQuality: String = "Auto"
     ): ResolvedVideoStream? = withContext(Dispatchers.IO) {
         initExtractors()
+        val audioQuality = effectiveAudioQuality(requestedAudioQuality)
         videoStreamCache[videoCacheKey(videoId, videoQuality, audioQuality)]?.let { return@withContext it }
 
         // Tier 1: PipePipeExtractor

@@ -34,6 +34,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.SignalCellularAlt
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -119,6 +121,8 @@ import coil.Coil
 import com.auramusic.app.R
 import com.auramusic.app.core.lyrics.AiLyricsTranslator
 import com.auramusic.app.core.media.AutoEqProfiles
+import com.auramusic.app.core.media.StreamNetworkKind
+import com.auramusic.app.core.media.StreamQualityTier
 import com.auramusic.app.core.media.AuraPlayerManager
 import com.auramusic.app.core.workers.AutoBackupScheduler
 import com.auramusic.app.domain.model.AppThemeMode
@@ -149,7 +153,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private val AUDIO_QUALITY_OPTIONS = listOf(
-    "Auto" to "Auto · Best on Wi-Fi, Medium on mobile data",
+    "Auto" to "Auto · Adapts to your connection",
     "Max - best available" to "Max · Best available",
     "High Opus - 256kbps" to "High · Opus 256k",
     "High AAC - 256kbps" to "High · AAC 256k",
@@ -310,6 +314,10 @@ fun SettingsScreen(viewModel: AuraViewModel) {
     val sleepTimerEndOfTrack by viewModel.sleepTimerEndOfTrack.collectAsState()
 
     val audioQuality by AuraPlayerManager.audioQuality.collectAsState()
+    val wifiStreamQuality by AuraPlayerManager.wifiStreamQuality.collectAsState()
+    val mobileStreamQuality by AuraPlayerManager.mobileStreamQuality.collectAsState()
+    val adaptiveTier by AuraPlayerManager.adaptiveTier.collectAsState()
+    val streamNetwork by AuraPlayerManager.streamNetwork.collectAsState()
     val videoQuality by AuraPlayerManager.videoQuality.collectAsState()
     val audioReverbPreset by AuraPlayerManager.audioReverbPreset.collectAsState()
     val normalizeVolume by AuraPlayerManager.loudnessNormalization.collectAsState()
@@ -363,6 +371,8 @@ fun SettingsScreen(viewModel: AuraViewModel) {
     var showAccentColorSheet by remember { mutableStateOf(false) }
     var showCountryDialog by remember { mutableStateOf(false) }
     var showAudioQualityDialog by remember { mutableStateOf(false) }
+    var showWifiQualityDialog by remember { mutableStateOf(false) }
+    var showMobileQualityDialog by remember { mutableStateOf(false) }
     var showVideoQualityDialog by remember { mutableStateOf(false) }
     var showReverbDialog by remember { mutableStateOf(false) }
     var showLyricsProviderDialog by remember { mutableStateOf(false) }
@@ -551,9 +561,36 @@ fun SettingsScreen(viewModel: AuraViewModel) {
                 ModernClickableRow(
                     icon = Icons.Rounded.Speed,
                     title = "Audio Quality",
-                    subtitle = AUDIO_QUALITY_OPTIONS.firstOrNull { it.first == audioQuality }?.second
-                        ?: audioQuality,
+                    subtitle = if (audioQuality == "Auto") {
+                        if (streamNetwork == StreamNetworkKind.OFFLINE) {
+                            "Auto · Offline"
+                        } else {
+                            "Auto · ${adaptiveTier.label} on ${streamNetwork.label}"
+                        }
+                    } else {
+                        AUDIO_QUALITY_OPTIONS.firstOrNull { it.first == audioQuality }?.second ?: audioQuality
+                    },
                     onClick = { showAudioQualityDialog = true },
+                    trailingContent = { SettingsChevron() }
+                )
+
+                SettingsDivider()
+
+                ModernClickableRow(
+                    icon = Icons.Rounded.Wifi,
+                    title = "Wi-Fi streaming quality",
+                    subtitle = "Up to ${wifiStreamQuality.label} · used by Auto",
+                    onClick = { showWifiQualityDialog = true },
+                    trailingContent = { SettingsChevron() }
+                )
+
+                SettingsDivider()
+
+                ModernClickableRow(
+                    icon = Icons.Rounded.SignalCellularAlt,
+                    title = "Mobile data streaming quality",
+                    subtitle = "Up to ${mobileStreamQuality.label} · used by Auto",
+                    onClick = { showMobileQualityDialog = true },
                     trailingContent = { SettingsChevron() }
                 )
 
@@ -1553,6 +1590,34 @@ fun SettingsScreen(viewModel: AuraViewModel) {
             },
             containerColor = sheetContainerColor,
             shape = RoundedCornerShape(16.dp)
+        )
+    }
+
+    if (showWifiQualityDialog) {
+        StreamQualityLimitDialog(
+            title = "Wi-Fi streaming quality",
+            current = wifiStreamQuality,
+            onSelect = {
+                AuraPlayerManager.setWifiStreamQuality(it)
+                showWifiQualityDialog = false
+            },
+            onDismiss = { showWifiQualityDialog = false },
+            containerColor = sheetContainerColor,
+            accentText = accentTextOnSurface
+        )
+    }
+
+    if (showMobileQualityDialog) {
+        StreamQualityLimitDialog(
+            title = "Mobile data streaming quality",
+            current = mobileStreamQuality,
+            onSelect = {
+                AuraPlayerManager.setMobileStreamQuality(it)
+                showMobileQualityDialog = false
+            },
+            onDismiss = { showMobileQualityDialog = false },
+            containerColor = sheetContainerColor,
+            accentText = accentTextOnSurface
         )
     }
 
@@ -2785,4 +2850,75 @@ private fun ModernSwitchRow(
             onCheckedChange = onCheckedChange
         )
     }
+}
+
+/**
+ * Picks the highest quality Auto may stream at on one network type. Auto still adapts below this
+ * limit when the connection is slow or unstable.
+ */
+@Composable
+private fun StreamQualityLimitDialog(
+    title: String,
+    current: StreamQualityTier,
+    onSelect: (StreamQualityTier) -> Unit,
+    onDismiss: () -> Unit,
+    containerColor: Color,
+    accentText: Color
+) {
+    val auraColors = LocalAuraColors.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(text = title, color = auraColors.textPrimary, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "The highest quality Auto will use. It lowers quality when the connection is slow and applies from the next track.",
+                    color = auraColors.textSecondary,
+                    fontSize = 12.sp
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                StreamQualityTier.entries.forEach { tier ->
+                    val isSelected = tier == current
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onSelect(tier) }
+                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = isSelected,
+                            onClick = { onSelect(tier) },
+                            colors = RadioButtonDefaults.colors(
+                                selectedColor = auraColors.accent,
+                                unselectedColor = auraColors.textSecondary
+                            )
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column {
+                            Text(
+                                text = tier.label,
+                                color = if (isSelected) accentText else auraColors.textPrimary,
+                                fontSize = 13.5.sp,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                            )
+                            Text(
+                                text = tier.detail,
+                                color = auraColors.textSecondary,
+                                fontSize = 11.5.sp
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = auraColors.textSecondary)
+            }
+        },
+        containerColor = containerColor,
+        shape = RoundedCornerShape(16.dp)
+    )
 }

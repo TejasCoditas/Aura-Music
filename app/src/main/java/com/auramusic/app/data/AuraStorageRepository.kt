@@ -932,6 +932,22 @@ class AuraStorageRepository @JvmOverloads constructor(
         prefsStore.putString(AuraPreferencesStore.Keys.AUDIO_QUALITY, quality)
     }
 
+    /** Highest streaming quality Auto may use on Wi-Fi: LOW, NORMAL, HIGH or MAX. */
+    fun loadWifiStreamQuality(): String =
+        prefsStore.getString(AuraPreferencesStore.Keys.STREAM_QUALITY_WIFI, "MAX") ?: "MAX"
+
+    fun saveWifiStreamQuality(tierName: String) {
+        prefsStore.putString(AuraPreferencesStore.Keys.STREAM_QUALITY_WIFI, tierName)
+    }
+
+    /** Highest streaming quality Auto may use on mobile data: LOW, NORMAL, HIGH or MAX. */
+    fun loadMobileStreamQuality(): String =
+        prefsStore.getString(AuraPreferencesStore.Keys.STREAM_QUALITY_MOBILE, "NORMAL") ?: "NORMAL"
+
+    fun saveMobileStreamQuality(tierName: String) {
+        prefsStore.putString(AuraPreferencesStore.Keys.STREAM_QUALITY_MOBILE, tierName)
+    }
+
     fun loadVideoQuality(): String =
         prefsStore.getString(AuraPreferencesStore.Keys.VIDEO_QUALITY, "Auto (1080p)") ?: "Auto (1080p)"
 
@@ -1340,6 +1356,8 @@ class AuraStorageRepository @JvmOverloads constructor(
                 put("appThemeStyle", loadAppThemeStyle().name)
                 put("chartCountry", loadChartCountry())
                 put("audioQuality", loadAudioQuality())
+                put("wifiStreamQuality", loadWifiStreamQuality())
+                put("mobileStreamQuality", loadMobileStreamQuality())
                 put("videoQuality", loadVideoQuality())
                 put("normalizeVolume", loadNormalizeVolume())
                 put("skipSilence", loadSkipSilence())
@@ -1401,6 +1419,8 @@ class AuraStorageRepository @JvmOverloads constructor(
                 }
                 if (s.has("chartCountry")) updates[AuraPreferencesStore.Keys.CHART_COUNTRY] = s.optString("chartCountry", "US")
                 if (s.has("audioQuality")) updates[AuraPreferencesStore.Keys.AUDIO_QUALITY] = s.optString("audioQuality", "Auto")
+                if (s.has("wifiStreamQuality")) updates[AuraPreferencesStore.Keys.STREAM_QUALITY_WIFI] = s.optString("wifiStreamQuality", "MAX")
+                if (s.has("mobileStreamQuality")) updates[AuraPreferencesStore.Keys.STREAM_QUALITY_MOBILE] = s.optString("mobileStreamQuality", "NORMAL")
                 if (s.has("videoQuality")) updates[AuraPreferencesStore.Keys.VIDEO_QUALITY] = s.optString("videoQuality", "Auto (1080p)")
                 if (s.has("normalizeVolume")) updates[AuraPreferencesStore.Keys.NORMALIZE_VOLUME] = s.optBoolean("normalizeVolume", true)
                 if (s.has("skipSilence")) updates[AuraPreferencesStore.Keys.SKIP_SILENCE] = s.optBoolean("skipSilence", false)

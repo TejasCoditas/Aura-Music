@@ -39,6 +39,8 @@ class AuraPreferencesStore private constructor(context: Context) {
         val LYRICS_STYLE = stringPreferencesKey("setting_lyrics_style")
         val AUDIO_QUALITY = stringPreferencesKey("setting_audio_quality")
         val VIDEO_QUALITY = stringPreferencesKey("setting_video_quality")
+        val STREAM_QUALITY_WIFI = stringPreferencesKey("setting_stream_quality_wifi")
+        val STREAM_QUALITY_MOBILE = stringPreferencesKey("setting_stream_quality_mobile")
         val ROMANIZATION_LANGUAGES = stringPreferencesKey("setting_romanization_languages")
         val NORMALIZE_VOLUME = booleanPreferencesKey("setting_normalize_volume")
         val SKIP_SILENCE = booleanPreferencesKey("setting_skip_silence")
