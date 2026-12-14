@@ -9,6 +9,8 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.auramusic.app.core.media.StreamQualitySetting
+import com.auramusic.app.core.media.StreamQualityTier
 import com.auramusic.app.core.recommendations.ListeningEvent
 import com.auramusic.app.core.recommendations.PlayedTrack
 import com.auramusic.app.core.recommendations.LocalRecommendationEngine
@@ -925,27 +927,37 @@ class AuraStorageRepository @JvmOverloads constructor(
     }
 
     // --- SimpMusic Settings & Fidelity Persistence ---
-    fun loadAudioQuality(): String =
-        prefsStore.getString(AuraPreferencesStore.Keys.AUDIO_QUALITY, "Auto") ?: "Auto"
+    /** Audio quality on Wi-Fi. Existing users are migrated from the old Audio Quality + Auto cap settings. */
+    fun loadWifiQuality(): StreamQualitySetting = loadQualitySetting(
+        AuraPreferencesStore.Keys.QUALITY_WIFI,
+        AuraPreferencesStore.Keys.STREAM_QUALITY_WIFI
+    )
 
-    fun saveAudioQuality(quality: String) {
-        prefsStore.putString(AuraPreferencesStore.Keys.AUDIO_QUALITY, quality)
+    fun saveWifiQuality(setting: StreamQualitySetting) {
+        prefsStore.putString(AuraPreferencesStore.Keys.QUALITY_WIFI, setting.name)
     }
 
-    /** Highest streaming quality Auto may use on Wi-Fi: LOW, NORMAL, HIGH or MAX. */
-    fun loadWifiStreamQuality(): String =
-        prefsStore.getString(AuraPreferencesStore.Keys.STREAM_QUALITY_WIFI, "MAX") ?: "MAX"
+    /** Audio quality on mobile data. Existing users are migrated from the old Audio Quality + Auto cap settings. */
+    fun loadMobileQuality(): StreamQualitySetting = loadQualitySetting(
+        AuraPreferencesStore.Keys.QUALITY_MOBILE,
+        AuraPreferencesStore.Keys.STREAM_QUALITY_MOBILE
+    )
 
-    fun saveWifiStreamQuality(tierName: String) {
-        prefsStore.putString(AuraPreferencesStore.Keys.STREAM_QUALITY_WIFI, tierName)
+    fun saveMobileQuality(setting: StreamQualitySetting) {
+        prefsStore.putString(AuraPreferencesStore.Keys.QUALITY_MOBILE, setting.name)
     }
 
-    /** Highest streaming quality Auto may use on mobile data: LOW, NORMAL, HIGH or MAX. */
-    fun loadMobileStreamQuality(): String =
-        prefsStore.getString(AuraPreferencesStore.Keys.STREAM_QUALITY_MOBILE, "NORMAL") ?: "NORMAL"
-
-    fun saveMobileStreamQuality(tierName: String) {
-        prefsStore.putString(AuraPreferencesStore.Keys.STREAM_QUALITY_MOBILE, tierName)
+    private fun loadQualitySetting(
+        key: Preferences.Key<String>,
+        legacyCapKey: Preferences.Key<String>
+    ): StreamQualitySetting {
+        prefsStore.getString(key)?.let { return StreamQualitySetting.fromName(it, StreamQualitySetting.AUTO) }
+        // Not saved yet: carry over what the user had. A fixed Audio Quality applied everywhere; Auto
+        // only had a ceiling if the user had changed it for this network.
+        val legacyPreset = prefsStore.getString(AuraPreferencesStore.Keys.AUDIO_QUALITY)
+        if (legacyPreset != null && legacyPreset != "Auto") return StreamQualitySetting.fromLegacyPreset(legacyPreset)
+        val legacyCap = prefsStore.getString(legacyCapKey) ?: return StreamQualitySetting.AUTO
+        return StreamQualitySetting.fromLegacyCap(StreamQualityTier.fromName(legacyCap, StreamQualityTier.MAX))
     }
 
     fun loadVideoQuality(): String =
@@ -1363,9 +1375,8 @@ class AuraStorageRepository @JvmOverloads constructor(
             put("settings", JSONObject().apply {
                 put("appThemeStyle", loadAppThemeStyle().name)
                 put("chartCountry", loadChartCountry())
-                put("audioQuality", loadAudioQuality())
-                put("wifiStreamQuality", loadWifiStreamQuality())
-                put("mobileStreamQuality", loadMobileStreamQuality())
+                put("wifiQuality", loadWifiQuality().name)
+                put("mobileQuality", loadMobileQuality().name)
                 put("videoQuality", loadVideoQuality())
                 put("normalizeVolume", loadNormalizeVolume())
                 put("skipSilence", loadSkipSilence())
@@ -1426,9 +1437,23 @@ class AuraStorageRepository @JvmOverloads constructor(
                     }
                 }
                 if (s.has("chartCountry")) updates[AuraPreferencesStore.Keys.CHART_COUNTRY] = s.optString("chartCountry", "US")
-                if (s.has("audioQuality")) updates[AuraPreferencesStore.Keys.AUDIO_QUALITY] = s.optString("audioQuality", "Auto")
-                if (s.has("wifiStreamQuality")) updates[AuraPreferencesStore.Keys.STREAM_QUALITY_WIFI] = s.optString("wifiStreamQuality", "MAX")
-                if (s.has("mobileStreamQuality")) updates[AuraPreferencesStore.Keys.STREAM_QUALITY_MOBILE] = s.optString("mobileStreamQuality", "NORMAL")
+                if (s.has("wifiQuality") || s.has("mobileQuality")) {
+                    if (s.has("wifiQuality")) updates[AuraPreferencesStore.Keys.QUALITY_WIFI] =
+                        StreamQualitySetting.fromName(s.optString("wifiQuality"), StreamQualitySetting.AUTO).name
+                    if (s.has("mobileQuality")) updates[AuraPreferencesStore.Keys.QUALITY_MOBILE] =
+                        StreamQualitySetting.fromName(s.optString("mobileQuality"), StreamQualitySetting.AUTO).name
+                } else if (s.has("audioQuality") || s.has("wifiStreamQuality") || s.has("mobileStreamQuality")) {
+                    // Backup from before the per-network redesign: translate the old settings.
+                    val legacyPreset = s.optString("audioQuality", "Auto")
+                    fun legacy(capKey: String): String =
+                        if (legacyPreset != "Auto") StreamQualitySetting.fromLegacyPreset(legacyPreset).name
+                        else if (s.has(capKey)) StreamQualitySetting.fromLegacyCap(
+                            StreamQualityTier.fromName(s.optString(capKey), StreamQualityTier.MAX)
+                        ).name
+                        else StreamQualitySetting.AUTO.name
+                    updates[AuraPreferencesStore.Keys.QUALITY_WIFI] = legacy("wifiStreamQuality")
+                    updates[AuraPreferencesStore.Keys.QUALITY_MOBILE] = legacy("mobileStreamQuality")
+                }
                 if (s.has("videoQuality")) updates[AuraPreferencesStore.Keys.VIDEO_QUALITY] = s.optString("videoQuality", "Auto (1080p)")
                 if (s.has("normalizeVolume")) updates[AuraPreferencesStore.Keys.NORMALIZE_VOLUME] = s.optBoolean("normalizeVolume", true)
                 if (s.has("skipSilence")) updates[AuraPreferencesStore.Keys.SKIP_SILENCE] = s.optBoolean("skipSilence", false)

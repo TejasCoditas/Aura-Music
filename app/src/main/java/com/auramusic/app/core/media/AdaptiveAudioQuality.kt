@@ -51,6 +51,46 @@ enum class StreamNetworkKind(val label: String) {
 }
 
 /**
+ * What the user picks per network type (Wi-Fi / mobile data). One vocabulary for everything:
+ * [AUTO] adapts to the connection, every other value is used exactly as chosen.
+ *
+ * [presetKey] is the concrete preset the stream resolver understands; null for [AUTO], which takes
+ * the adaptive tier's preset instead.
+ */
+enum class StreamQualitySetting(val label: String, val detail: String, val presetKey: String?) {
+    AUTO("Auto", "Adapts to your connection", null),
+    MAX("Max", "Best available · most data", "Max - best available"),
+    HIGH("High", "≈ 256 kbps", "High AAC - 256kbps"),
+    MEDIUM("Medium", "≈ 128–160 kbps", "Medium - 128-160kbps"),
+    LOW("Low", "≈ 96 kbps", "Low - 66-96kbps"),
+    DATA_SAVER("Data Saver", "Lowest available · least data", "Data Saver - lowest available");
+
+    companion object {
+        fun fromName(name: String?, default: StreamQualitySetting): StreamQualitySetting =
+            entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: default
+
+        /** Maps a pre-redesign "Audio Quality" preset string (and Auto's old caps) onto a setting. */
+        fun fromLegacyPreset(preset: String?): StreamQualitySetting = when {
+            preset == null || preset == "Auto" -> AUTO
+            preset.startsWith("Max", ignoreCase = true) -> MAX
+            preset.startsWith("Data Saver", ignoreCase = true) -> DATA_SAVER
+            preset.contains("High", ignoreCase = true) -> HIGH
+            preset.contains("Medium", ignoreCase = true) -> MEDIUM
+            preset.contains("Low", ignoreCase = true) -> LOW
+            else -> AUTO
+        }
+
+        /** An old Auto cap (the highest tier Auto may use) as a setting: no cap at all stays Auto. */
+        fun fromLegacyCap(cap: StreamQualityTier): StreamQualitySetting = when (cap) {
+            StreamQualityTier.MAX -> AUTO
+            StreamQualityTier.HIGH -> HIGH
+            StreamQualityTier.NORMAL -> MEDIUM
+            StreamQualityTier.LOW -> LOW
+        }
+    }
+}
+
+/**
  * Pure decision logic for Auto quality (no Android dependencies, time is injected so it is unit-testable).
  *
  * Rules that keep quality steady and playback smooth:
@@ -163,8 +203,14 @@ object AdaptiveAudioQuality {
     private const val MEASUREMENT_TTL_MS = 2 * 60_000L
     private const val EWMA_ALPHA = 0.3
 
-    const val DEFAULT_WIFI_CAP_NAME = "MAX"
-    const val DEFAULT_MOBILE_CAP_NAME = "NORMAL"
+    /** Auto itself has no ceiling: the user caps quality by choosing a fixed setting instead. */
+    private val AUTO_CAP = StreamQualityTier.MAX
+
+    /**
+     * The requested-quality value callers pass around meaning "whatever the Wi-Fi / mobile-data setting
+     * for the current connection says". Any other value is a concrete preset and is used unchanged.
+     */
+    const val FOLLOW_SETTINGS = "Auto"
 
     private val lock = Any()
     private val policy = AdaptiveQualityPolicy()
@@ -173,8 +219,8 @@ object AdaptiveAudioQuality {
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var started = false
 
-    private var wifiCap = StreamQualityTier.fromName(DEFAULT_WIFI_CAP_NAME, StreamQualityTier.MAX)
-    private var mobileCap = StreamQualityTier.fromName(DEFAULT_MOBILE_CAP_NAME, StreamQualityTier.NORMAL)
+    private var wifiSetting = StreamQualitySetting.AUTO
+    private var mobileSetting = StreamQualitySetting.AUTO
 
     private var networkKind = StreamNetworkKind.WIFI
     private var networkSeeded = false
@@ -225,14 +271,17 @@ object AdaptiveAudioQuality {
         }
     }
 
-    /** Applies the user's per-network limits. Safe to call repeatedly. */
-    fun setCaps(wifi: StreamQualityTier, mobile: StreamQualityTier) {
+    /** Applies the user's per-network quality settings. Safe to call repeatedly. */
+    fun setSettings(wifi: StreamQualitySetting, mobile: StreamQualitySetting) {
         synchronized(lock) {
-            wifiCap = wifi
-            mobileCap = mobile
-            reevaluateLocked()
+            wifiSetting = wifi
+            mobileSetting = mobile
         }
     }
+
+    /** The setting that applies on [kind]; offline has nothing to stream, so it follows Wi-Fi. */
+    fun settingFor(kind: StreamNetworkKind): StreamQualitySetting =
+        synchronized(lock) { if (kind == StreamNetworkKind.MOBILE) mobileSetting else wifiSetting }
 
     /** Wi-Fi/Ethernet that is not metered counts as Wi-Fi; cellular and metered hotspots count as mobile data. */
     private fun classify(caps: NetworkCapabilities): StreamNetworkKind {
@@ -257,8 +306,7 @@ object AdaptiveAudioQuality {
                 measuredKbps = 0.0
                 measuredAtMs = 0L
                 val now = System.currentTimeMillis()
-                val cap = capFor(kind)
-                policy.reset(policy.sustainable(cap, bestThroughputLocked(now)), now)
+                policy.reset(policy.sustainable(AUTO_CAP, bestThroughputLocked(now)), now)
             }
             reevaluateLocked()
             _activeNetwork.value = kind
@@ -283,13 +331,8 @@ object AdaptiveAudioQuality {
     fun onPlaybackStall() {
         synchronized(lock) {
             val now = System.currentTimeMillis()
-            _activeTier.value = policy.onStall(capFor(networkKind), now)
+            _activeTier.value = policy.onStall(AUTO_CAP, now)
         }
-    }
-
-    private fun capFor(kind: StreamNetworkKind): StreamQualityTier = when (kind) {
-        StreamNetworkKind.MOBILE -> mobileCap
-        else -> wifiCap
     }
 
     private fun bestThroughputLocked(now: Long): Long =
@@ -301,13 +344,16 @@ object AdaptiveAudioQuality {
     private fun reevaluateLocked() {
         if (networkKind == StreamNetworkKind.OFFLINE) return
         val now = System.currentTimeMillis()
-        _activeTier.value = policy.evaluate(capFor(networkKind), bestThroughputLocked(now), now)
+        _activeTier.value = policy.evaluate(AUTO_CAP, bestThroughputLocked(now), now)
     }
 
     /**
-     * Maps the saved Audio Quality preference to the concrete preset to resolve right now.
-     * Only "Auto" adapts; every manual preset is returned unchanged.
+     * Maps a requested quality to the concrete preset to resolve right now. [FOLLOW_SETTINGS] looks up
+     * the setting for the current connection (Wi-Fi or mobile data) and, if that is Auto, the adaptive
+     * tier; concrete presets are returned unchanged, so applying this twice is harmless.
      */
-    fun resolvePreference(audioQualityPref: String): String =
-        if (audioQualityPref == "Auto") _activeTier.value.presetKey else audioQualityPref
+    fun resolvePreference(requested: String): String {
+        if (requested != FOLLOW_SETTINGS) return requested
+        return settingFor(networkKind).presetKey ?: _activeTier.value.presetKey
+    }
 }

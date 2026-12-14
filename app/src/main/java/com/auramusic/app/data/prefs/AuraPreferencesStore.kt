@@ -41,6 +41,10 @@ class AuraPreferencesStore private constructor(context: Context) {
         val VIDEO_QUALITY = stringPreferencesKey("setting_video_quality")
         val STREAM_QUALITY_WIFI = stringPreferencesKey("setting_stream_quality_wifi")
         val STREAM_QUALITY_MOBILE = stringPreferencesKey("setting_stream_quality_mobile")
+        // v2: the per-network quality *setting* (AUTO/MAX/HIGH/MEDIUM/LOW/DATA_SAVER). The keys above are the
+        // pre-redesign Auto caps and are only read to migrate existing users.
+        val QUALITY_WIFI = stringPreferencesKey("setting_quality_wifi_v2")
+        val QUALITY_MOBILE = stringPreferencesKey("setting_quality_mobile_v2")
         val ROMANIZATION_LANGUAGES = stringPreferencesKey("setting_romanization_languages")
         val NORMALIZE_VOLUME = booleanPreferencesKey("setting_normalize_volume")
         val SKIP_SILENCE = booleanPreferencesKey("setting_skip_silence")

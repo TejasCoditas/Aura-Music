@@ -195,27 +195,24 @@ object AuraPlayerManager {
     // Delegated Offline Download StateFlows
     val activeDownloads: StateFlow<Map<String, DownloadItemState>> = offlineDownloader.activeDownloads
 
-    private val _audioQuality = MutableStateFlow("Auto")
-    val audioQuality: StateFlow<String> = _audioQuality.asStateFlow()
-
     private val _videoQuality = MutableStateFlow("Auto (1080p)")
     val videoQuality: StateFlow<String> = _videoQuality.asStateFlow()
 
-    // Highest quality Auto may stream at, per network type (Spotify-style limits).
-    private val _wifiStreamQuality = MutableStateFlow(StreamQualityTier.MAX)
-    val wifiStreamQuality: StateFlow<StreamQualityTier> = _wifiStreamQuality.asStateFlow()
+    // Audio quality per network type (Auto adapts; anything else is used as chosen).
+    private val _wifiQuality = MutableStateFlow(StreamQualitySetting.AUTO)
+    val wifiQuality: StateFlow<StreamQualitySetting> = _wifiQuality.asStateFlow()
 
-    private val _mobileStreamQuality = MutableStateFlow(StreamQualityTier.NORMAL)
-    val mobileStreamQuality: StateFlow<StreamQualityTier> = _mobileStreamQuality.asStateFlow()
+    private val _mobileQuality = MutableStateFlow(StreamQualitySetting.AUTO)
+    val mobileQuality: StateFlow<StreamQualitySetting> = _mobileQuality.asStateFlow()
 
     /** Tier Auto will use for the next track, and the network it was chosen for. */
     val adaptiveTier: StateFlow<StreamQualityTier> get() = AdaptiveAudioQuality.activeTier
     val streamNetwork: StateFlow<StreamNetworkKind> get() = AdaptiveAudioQuality.activeNetwork
 
     /**
-     * Concrete audio preset each track was first resolved with while "Auto" is selected. A progressive
-     * stream must keep the same bytes for its whole playback (seeks and retries re-open the data
-     * source), so adaptive changes apply from the next track instead of switching mid-track.
+     * Concrete audio preset each track was first resolved with. A progressive stream must keep the
+     * same bytes for its whole playback (seeks and retries re-open the data source), so network and
+     * adaptive changes apply from the next track instead of switching mid-track.
      */
     private val pinnedAudioQuality = ConcurrentHashMap<String, String>()
     private var lastPlayerState = Player.STATE_IDLE
@@ -335,9 +332,8 @@ object AuraPlayerManager {
 
         dspManager.loadFromStorage(ctx)
         val storage = AuraStorageRepository(ctx)
-        _audioQuality.value = storage.loadAudioQuality()
         _videoQuality.value = storage.loadVideoQuality()
-        applyStreamQualityCaps(storage)
+        applyStreamQualitySettings(storage)
         _skipSilence.value = storage.loadSkipSilence()
         _crossfadeSeconds.value = storage.loadCrossfadeDuration()
         _maxCacheSizeMb.value = storage.loadMaxCacheSize()
@@ -350,7 +346,7 @@ object AuraPlayerManager {
         // When the adaptive tier moves, warm the upcoming tracks at it. The current track is never reloaded.
         scope.launch {
             AdaptiveAudioQuality.activeTier.drop(1).collect {
-                if (_audioQuality.value == "Auto") {
+                if (activeQualitySetting() == StreamQualitySetting.AUTO) {
                     _currentTrack.value?.videoId?.let { prefetchUpcomingTracks(it) }
                 }
             }
@@ -462,13 +458,9 @@ object AuraPlayerManager {
                 }
 
                 // Otherwise resolve via SimpMusicExtractorEngine (Tier 0 memory cache -> Tier 1 PipePipe -> Tier 2 NewPipe -> Tier 3 Edge)
-                // "Auto" becomes a concrete preset, pinned for this track so it never changes mid-playback.
-                val savedPref = _audioQuality.value
-                val audioQualityPref = if (savedPref == "Auto") {
-                    pinnedAudioQuality.getOrPut(videoId) { AdaptiveAudioQuality.resolvePreference(savedPref) }
-                } else {
-                    savedPref
-                }
+                // The Wi-Fi / mobile-data setting becomes a concrete preset, pinned for this track so it
+                // never changes mid-playback.
+                val audioQualityPref = pinnedAudioPreference(videoId)
                 val resolved = runBlocking(Dispatchers.IO) {
                     SimpMusicExtractorEngine.resolveStream(videoId, audioQualityPref)
                 }
@@ -635,7 +627,7 @@ object AuraPlayerManager {
                     }
                     _currentTrack.value = matched
                     _durationSec.value = matched.durationSeconds.toFloat().coerceAtLeast(1f)
-                    val cachedStream = SimpMusicExtractorEngine.getCachedStream(matched.videoId, _audioQuality.value)
+                    val cachedStream = SimpMusicExtractorEngine.getCachedStream(matched.videoId, AdaptiveAudioQuality.FOLLOW_SETTINGS)
                     if (cachedStream != null) {
                         applyResolvedAudioMetadata(matched.videoId, cachedStream)
                     } else {
@@ -1715,9 +1707,8 @@ object AuraPlayerManager {
         val ctx = appContext ?: return
         dspManager.loadFromStorage(ctx)
         val storage = AuraStorageRepository(ctx)
-        _audioQuality.value = storage.loadAudioQuality()
         _videoQuality.value = storage.loadVideoQuality()
-        applyStreamQualityCaps(storage)
+        applyStreamQualitySettings(storage)
         _skipSilence.value = storage.loadSkipSilence()
         exoPlayer?.skipSilenceEnabled = _skipSilence.value
         _crossfadeSeconds.value = storage.loadCrossfadeDuration()
@@ -1834,45 +1825,45 @@ object AuraPlayerManager {
         )
     }
 
-    private fun applyStreamQualityCaps(storage: AuraStorageRepository) {
-        _wifiStreamQuality.value = StreamQualityTier.fromName(storage.loadWifiStreamQuality(), StreamQualityTier.MAX)
-        _mobileStreamQuality.value = StreamQualityTier.fromName(storage.loadMobileStreamQuality(), StreamQualityTier.NORMAL)
-        AdaptiveAudioQuality.setCaps(_wifiStreamQuality.value, _mobileStreamQuality.value)
-    }
-
-    /** Max quality Auto may use on Wi-Fi. Takes effect from the next track; current playback is untouched. */
-    fun setWifiStreamQuality(tier: StreamQualityTier) {
-        if (_wifiStreamQuality.value == tier) return
-        _wifiStreamQuality.value = tier
-        appContext?.let { AuraStorageRepository(it).saveWifiStreamQuality(tier.name) }
-        AdaptiveAudioQuality.setCaps(_wifiStreamQuality.value, _mobileStreamQuality.value)
-    }
-
-    /** Max quality Auto may use on mobile data. Takes effect from the next track; current playback is untouched. */
-    fun setMobileStreamQuality(tier: StreamQualityTier) {
-        if (_mobileStreamQuality.value == tier) return
-        _mobileStreamQuality.value = tier
-        appContext?.let { AuraStorageRepository(it).saveMobileStreamQuality(tier.name) }
-        AdaptiveAudioQuality.setCaps(_wifiStreamQuality.value, _mobileStreamQuality.value)
-    }
-
-    /** Concrete audio preset to resolve [videoId] with: pinned for the track when "Auto" is selected. */
-    private fun pinnedAudioPreference(videoId: String): String {
-        val pref = _audioQuality.value
-        return if (pref == "Auto") {
-            pinnedAudioQuality.getOrPut(videoId) { AdaptiveAudioQuality.resolvePreference(pref) }
-        } else {
-            pref
-        }
-    }
-
-    fun setAudioQuality(quality: String) {
-        if (_audioQuality.value == quality) return
-        _audioQuality.value = quality
+    private fun applyStreamQualitySettings(storage: AuraStorageRepository) {
+        _wifiQuality.value = storage.loadWifiQuality()
+        _mobileQuality.value = storage.loadMobileQuality()
+        AdaptiveAudioQuality.setSettings(_wifiQuality.value, _mobileQuality.value)
         pinnedAudioQuality.clear()
-        appContext?.let { AuraStorageRepository(it).saveAudioQuality(quality) }
+    }
+
+    /** The setting that applies to the connection streaming is happening over right now. */
+    private fun activeQualitySetting(): StreamQualitySetting =
+        AdaptiveAudioQuality.settingFor(AdaptiveAudioQuality.activeNetwork.value)
+
+    /** Audio quality on Wi-Fi. Reloads the current track if Wi-Fi is the active connection. */
+    fun setWifiQuality(setting: StreamQualitySetting) {
+        if (_wifiQuality.value == setting) return
+        _wifiQuality.value = setting
+        appContext?.let { AuraStorageRepository(it).saveWifiQuality(setting) }
+        onQualitySettingChanged(affectsActiveNetwork = AdaptiveAudioQuality.activeNetwork.value != StreamNetworkKind.MOBILE)
+    }
+
+    /** Audio quality on mobile data. Reloads the current track if mobile data is the active connection. */
+    fun setMobileQuality(setting: StreamQualitySetting) {
+        if (_mobileQuality.value == setting) return
+        _mobileQuality.value = setting
+        appContext?.let { AuraStorageRepository(it).saveMobileQuality(setting) }
+        onQualitySettingChanged(affectsActiveNetwork = AdaptiveAudioQuality.activeNetwork.value == StreamNetworkKind.MOBILE)
+    }
+
+    private fun onQualitySettingChanged(affectsActiveNetwork: Boolean) {
+        AdaptiveAudioQuality.setSettings(_wifiQuality.value, _mobileQuality.value)
+        if (!affectsActiveNetwork) return
+        pinnedAudioQuality.clear()
         reloadCurrentPlaybackForQualityChange(videoOnlyChanged = false)
     }
+
+    /** Concrete audio preset to resolve [videoId] with, pinned for the track so it can't change mid-playback. */
+    private fun pinnedAudioPreference(videoId: String): String =
+        pinnedAudioQuality.getOrPut(videoId) {
+            AdaptiveAudioQuality.resolvePreference(AdaptiveAudioQuality.FOLLOW_SETTINGS)
+        }
 
     fun setVideoQuality(quality: String) {
         if (_videoQuality.value == quality) return
@@ -2092,7 +2083,7 @@ object AuraPlayerManager {
     ): File? = offlineDownloader.downloadTrackOffline(
         context = context,
         track = track,
-        audioQuality = _audioQuality.value,
+        audioQuality = AdaptiveAudioQuality.FOLLOW_SETTINGS,
         awaitResume = awaitResume,
         onProgress = onProgress
     )
@@ -2465,7 +2456,7 @@ object AuraPlayerManager {
         }
         if (idx < 0) return
 
-        val qualityPref = _audioQuality.value
+        val qualityPref = AdaptiveAudioQuality.FOLLOW_SETTINGS
         for (offset in 1..2) {
             val upcoming = list.getOrNull(idx + offset) ?: continue
             if (upcoming.isPendingResolution) {
