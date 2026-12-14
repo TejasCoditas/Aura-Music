@@ -570,7 +570,7 @@ fun SettingsScreen(viewModel: AuraViewModel) {
                         if (streamNetwork == StreamNetworkKind.OFFLINE) {
                             "Auto · Offline"
                         } else {
-                            "Auto · ${adaptiveTier.label} on ${streamNetwork.label}"
+                            "Auto · ${adaptiveTier.label} now on ${streamNetwork.label}"
                         }
                     } else {
                         AUDIO_QUALITY_OPTIONS.firstOrNull { it.first == audioQuality }?.second ?: audioQuality
@@ -581,25 +581,29 @@ fun SettingsScreen(viewModel: AuraViewModel) {
 
                 SettingsDivider()
 
-                ModernClickableRow(
-                    icon = Icons.Rounded.Wifi,
-                    title = "Wi-Fi streaming quality",
-                    subtitle = "Up to ${wifiStreamQuality.label} · used by Auto",
-                    onClick = { showWifiQualityDialog = true },
-                    trailingContent = { SettingsChevron() }
-                )
+                // The per-network limits only mean something while Auto is selected; a fixed
+                // quality ignores them, so don't show controls that do nothing.
+                if (audioQuality == "Auto") {
+                    ModernClickableRow(
+                        icon = Icons.Rounded.Wifi,
+                        title = "Auto limit on Wi-Fi",
+                        subtitle = "Never higher than ${wifiStreamQuality.label}",
+                        onClick = { showWifiQualityDialog = true },
+                        trailingContent = { SettingsChevron() }
+                    )
 
-                SettingsDivider()
+                    SettingsDivider()
 
-                ModernClickableRow(
-                    icon = Icons.Rounded.SignalCellularAlt,
-                    title = "Mobile data streaming quality",
-                    subtitle = "Up to ${mobileStreamQuality.label} · used by Auto",
-                    onClick = { showMobileQualityDialog = true },
-                    trailingContent = { SettingsChevron() }
-                )
+                    ModernClickableRow(
+                        icon = Icons.Rounded.SignalCellularAlt,
+                        title = "Auto limit on mobile data",
+                        subtitle = "Never higher than ${mobileStreamQuality.label}",
+                        onClick = { showMobileQualityDialog = true },
+                        trailingContent = { SettingsChevron() }
+                    )
 
-                SettingsDivider()
+                    SettingsDivider()
+                }
 
                 ModernClickableRow(
                     icon = Icons.Rounded.Videocam,
@@ -1610,7 +1614,7 @@ fun SettingsScreen(viewModel: AuraViewModel) {
 
     if (showWifiQualityDialog) {
         StreamQualityLimitDialog(
-            title = "Wi-Fi streaming quality",
+            title = "Auto limit on Wi-Fi",
             current = wifiStreamQuality,
             onSelect = {
                 AuraPlayerManager.setWifiStreamQuality(it)
@@ -1624,7 +1628,7 @@ fun SettingsScreen(viewModel: AuraViewModel) {
 
     if (showMobileQualityDialog) {
         StreamQualityLimitDialog(
-            title = "Mobile data streaming quality",
+            title = "Auto limit on mobile data",
             current = mobileStreamQuality,
             onSelect = {
                 AuraPlayerManager.setMobileStreamQuality(it)
@@ -2949,7 +2953,7 @@ private fun StreamQualityLimitDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "The highest quality Auto will use. It lowers quality when the connection is slow and applies from the next track.",
+                    text = "Auto never streams above this quality on this connection type, and goes lower when the connection is slow. Changes apply from the next track.",
                     color = auraColors.textSecondary,
                     fontSize = 12.sp
                 )

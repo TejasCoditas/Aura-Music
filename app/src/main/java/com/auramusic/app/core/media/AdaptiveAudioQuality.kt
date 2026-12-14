@@ -30,7 +30,8 @@ enum class StreamQualityTier(
     val requiredKbps: Long
 ) {
     LOW("Low", "≈ 96 kbps · least data", "Low - 66-96kbps", 0L),
-    NORMAL("Normal", "≈ 128–160 kbps · balanced", "Medium - 128-160kbps", 300L),
+    // Labelled "Medium" to match the manual Audio Quality presets (the enum name stays NORMAL for saved prefs).
+    NORMAL("Medium", "≈ 128–160 kbps · balanced", "Medium - 128-160kbps", 300L),
     HIGH("High", "≈ 256 kbps AAC · high fidelity", "High AAC - 256kbps", 520L),
     MAX("Max", "Best the source offers · most data", "Max - best available", 800L);
 
@@ -176,6 +177,7 @@ object AdaptiveAudioQuality {
     private var mobileCap = StreamQualityTier.fromName(DEFAULT_MOBILE_CAP_NAME, StreamQualityTier.NORMAL)
 
     private var networkKind = StreamNetworkKind.WIFI
+    private var networkSeeded = false
     private var linkKbps = 0L
     private var measuredKbps = 0.0
     private var measuredAtMs = 0L
@@ -244,10 +246,13 @@ object AdaptiveAudioQuality {
 
     private fun onNetworkChanged(kind: StreamNetworkKind, linkDownKbps: Long) {
         synchronized(lock) {
-            val kindChanged = kind != networkKind
+            // The very first callback must seed the tier too: before it, networkKind is only a placeholder,
+            // so without this Auto started at the hard-coded NORMAL and needed minutes to climb to the cap.
+            val kindChanged = kind != networkKind || !networkSeeded
             networkKind = kind
             linkKbps = linkDownKbps
             if (kind != StreamNetworkKind.OFFLINE && kindChanged) {
+                networkSeeded = true
                 // Old throughput measurements belonged to a different network; start over from the link estimate.
                 measuredKbps = 0.0
                 measuredAtMs = 0L
