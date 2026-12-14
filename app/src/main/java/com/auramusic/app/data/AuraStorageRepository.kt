@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.auramusic.app.core.media.StreamQualitySetting
+import com.auramusic.app.core.media.VideoQualitySetting
 import com.auramusic.app.core.media.StreamQualityTier
 import com.auramusic.app.core.recommendations.ListeningEvent
 import com.auramusic.app.core.recommendations.PlayedTrack
@@ -960,12 +961,26 @@ class AuraStorageRepository @JvmOverloads constructor(
         return StreamQualitySetting.fromLegacyCap(StreamQualityTier.fromName(legacyCap, StreamQualityTier.MAX))
     }
 
-    fun loadVideoQuality(): String =
-        prefsStore.getString(AuraPreferencesStore.Keys.VIDEO_QUALITY, "Auto (1080p)") ?: "Auto (1080p)"
+    /** Video quality on Wi-Fi. Existing users are migrated from the old single Video Quality setting. */
+    fun loadWifiVideoQuality(): VideoQualitySetting = loadVideoSetting(AuraPreferencesStore.Keys.VIDEO_QUALITY_WIFI)
 
-    fun saveVideoQuality(quality: String) {
-        prefsStore.putString(AuraPreferencesStore.Keys.VIDEO_QUALITY, quality)
+    fun saveWifiVideoQuality(setting: VideoQualitySetting) {
+        prefsStore.putString(AuraPreferencesStore.Keys.VIDEO_QUALITY_WIFI, setting.name)
     }
+
+    /** Video quality on mobile data. Existing users are migrated from the old single Video Quality setting. */
+    fun loadMobileVideoQuality(): VideoQualitySetting = loadVideoSetting(AuraPreferencesStore.Keys.VIDEO_QUALITY_MOBILE)
+
+    fun saveMobileVideoQuality(setting: VideoQualitySetting) {
+        prefsStore.putString(AuraPreferencesStore.Keys.VIDEO_QUALITY_MOBILE, setting.name)
+    }
+
+    private fun loadVideoSetting(key: Preferences.Key<String>): VideoQualitySetting {
+        prefsStore.getString(key)?.let { return VideoQualitySetting.fromName(it, VideoQualitySetting.AUTO) }
+        // Not saved yet: the old setting applied to every connection.
+        return VideoQualitySetting.fromLegacyPreset(prefsStore.getString(AuraPreferencesStore.Keys.VIDEO_QUALITY))
+    }
+
 
     fun loadRomanizationLanguages(): Set<String> {
         val raw = prefsStore.getString(AuraPreferencesStore.Keys.ROMANIZATION_LANGUAGES, null)
@@ -1280,6 +1295,14 @@ class AuraStorageRepository @JvmOverloads constructor(
         prefsStore.putBoolean(KEY_SMART_DOWNLOADS_ENABLED, enabled)
     }
 
+    /** Whether Smart Downloads may also run on mobile data (default: Wi-Fi / unmetered only). */
+    fun loadSmartDownloadsMobileData(): Boolean =
+        prefsStore.getBoolean(KEY_SMART_DOWNLOADS_MOBILE, false)
+
+    fun saveSmartDownloadsMobileData(allowed: Boolean) {
+        prefsStore.putBoolean(KEY_SMART_DOWNLOADS_MOBILE, allowed)
+    }
+
     fun loadSmartDownloadsLimit(): Int =
         prefsStore.getInt(KEY_SMART_DOWNLOADS_LIMIT, 25).coerceIn(10, 500)
 
@@ -1377,7 +1400,8 @@ class AuraStorageRepository @JvmOverloads constructor(
                 put("chartCountry", loadChartCountry())
                 put("wifiQuality", loadWifiQuality().name)
                 put("mobileQuality", loadMobileQuality().name)
-                put("videoQuality", loadVideoQuality())
+                put("wifiVideoQuality", loadWifiVideoQuality().name)
+                put("mobileVideoQuality", loadMobileVideoQuality().name)
                 put("normalizeVolume", loadNormalizeVolume())
                 put("skipSilence", loadSkipSilence())
                 put("crossfadeSec", loadCrossfadeDuration())
@@ -1454,7 +1478,17 @@ class AuraStorageRepository @JvmOverloads constructor(
                     updates[AuraPreferencesStore.Keys.QUALITY_WIFI] = legacy("wifiStreamQuality")
                     updates[AuraPreferencesStore.Keys.QUALITY_MOBILE] = legacy("mobileStreamQuality")
                 }
-                if (s.has("videoQuality")) updates[AuraPreferencesStore.Keys.VIDEO_QUALITY] = s.optString("videoQuality", "Auto (1080p)")
+                if (s.has("wifiVideoQuality") || s.has("mobileVideoQuality")) {
+                    if (s.has("wifiVideoQuality")) updates[AuraPreferencesStore.Keys.VIDEO_QUALITY_WIFI] =
+                        VideoQualitySetting.fromName(s.optString("wifiVideoQuality"), VideoQualitySetting.AUTO).name
+                    if (s.has("mobileVideoQuality")) updates[AuraPreferencesStore.Keys.VIDEO_QUALITY_MOBILE] =
+                        VideoQualitySetting.fromName(s.optString("mobileVideoQuality"), VideoQualitySetting.AUTO).name
+                } else if (s.has("videoQuality")) {
+                    // Backup from before the per-network redesign: the one setting applied everywhere.
+                    val legacy = VideoQualitySetting.fromLegacyPreset(s.optString("videoQuality")).name
+                    updates[AuraPreferencesStore.Keys.VIDEO_QUALITY_WIFI] = legacy
+                    updates[AuraPreferencesStore.Keys.VIDEO_QUALITY_MOBILE] = legacy
+                }
                 if (s.has("normalizeVolume")) updates[AuraPreferencesStore.Keys.NORMALIZE_VOLUME] = s.optBoolean("normalizeVolume", true)
                 if (s.has("skipSilence")) updates[AuraPreferencesStore.Keys.SKIP_SILENCE] = s.optBoolean("skipSilence", false)
                 if (s.has("crossfadeSec")) updates[AuraPreferencesStore.Keys.CROSSFADE_SEC] = s.optInt("crossfadeSec", 0)
@@ -1733,6 +1767,7 @@ class AuraStorageRepository @JvmOverloads constructor(
         val KEY_AI_TRANSLATION_ENABLED = booleanPreferencesKey("setting_ai_translation_enabled")
         val KEY_SMART_DOWNLOADS_ENABLED = booleanPreferencesKey("setting_smart_downloads_enabled")
         val KEY_SMART_DOWNLOADS_LIMIT = intPreferencesKey("setting_smart_downloads_limit")
+        val KEY_SMART_DOWNLOADS_MOBILE = booleanPreferencesKey("setting_smart_downloads_mobile")
         val KEY_AUTO_BACKUP_FREQUENCY = stringPreferencesKey("setting_auto_backup_frequency")
         val KEY_AUTO_BACKUP_KEEP_COUNT = intPreferencesKey("setting_auto_backup_keep_count")
         val KEY_LASTFM_SESSION_KEY = stringPreferencesKey("setting_lastfm_session_key")

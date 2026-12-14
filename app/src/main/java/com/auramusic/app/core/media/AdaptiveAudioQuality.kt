@@ -91,6 +91,47 @@ enum class StreamQualitySetting(val label: String, val detail: String, val prese
 }
 
 /**
+ * Video quality per network type, same idea as [StreamQualitySetting]: [AUTO] adapts to the
+ * connection (never above 1080p), every other value is a fixed resolution cap.
+ *
+ * [requiredKbps] is the throughput Auto wants before it picks that resolution (≈ 1.5x its bitrate).
+ */
+enum class VideoQualitySetting(
+    val label: String,
+    val detail: String,
+    val presetKey: String?,
+    val requiredKbps: Long
+) {
+    AUTO("Auto", "Adapts to your connection", null, 0L),
+    P1080("1080p", "Full HD · most data", "1080p", 6_000L),
+    P720("720p", "HD", "720p", 3_000L),
+    P480("480p", "Standard", "480p", 1_500L),
+    P360("360p", "Least data", "360p", 0L);
+
+    companion object {
+        /** The resolutions Auto chooses between, lowest first. */
+        val fixed: List<VideoQualitySetting> = listOf(P360, P480, P720, P1080)
+
+        fun fromName(name: String?, default: VideoQualitySetting): VideoQualitySetting =
+            entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: default
+
+        /** Highest resolution a connection with [kbps] of throughput can keep up with. */
+        fun sustainable(kbps: Long): VideoQualitySetting =
+            fixed.lastOrNull { kbps >= it.requiredKbps } ?: P360
+
+        /** Maps a pre-redesign "Video Quality" string ("Auto (1080p)", "720p", ...) onto a setting. */
+        fun fromLegacyPreset(preset: String?): VideoQualitySetting = when {
+            preset == null -> AUTO
+            preset.startsWith("1080") -> P1080
+            preset.startsWith("720") -> P720
+            preset.startsWith("480") -> P480
+            preset.startsWith("360") -> P360
+            else -> AUTO
+        }
+    }
+}
+
+/**
  * Pure decision logic for Auto quality (no Android dependencies, time is injected so it is unit-testable).
  *
  * Rules that keep quality steady and playback smooth:
@@ -221,6 +262,8 @@ object AdaptiveAudioQuality {
 
     private var wifiSetting = StreamQualitySetting.AUTO
     private var mobileSetting = StreamQualitySetting.AUTO
+    private var wifiVideoSetting = VideoQualitySetting.AUTO
+    private var mobileVideoSetting = VideoQualitySetting.AUTO
 
     private var networkKind = StreamNetworkKind.WIFI
     private var networkSeeded = false
@@ -231,6 +274,10 @@ object AdaptiveAudioQuality {
     private val _activeTier = MutableStateFlow(policy.current)
     /** The tier Auto mode would stream the next track at. */
     val activeTier: StateFlow<StreamQualityTier> = _activeTier.asStateFlow()
+
+    private val _activeVideoQuality = MutableStateFlow(VideoQualitySetting.P720)
+    /** The resolution Auto video would use for the next video (never [VideoQualitySetting.AUTO]). */
+    val activeVideoQuality: StateFlow<VideoQualitySetting> = _activeVideoQuality.asStateFlow()
 
     private val _activeNetwork = MutableStateFlow(StreamNetworkKind.WIFI)
     val activeNetwork: StateFlow<StreamNetworkKind> = _activeNetwork.asStateFlow()
@@ -278,6 +325,22 @@ object AdaptiveAudioQuality {
             mobileSetting = mobile
         }
     }
+
+    /** Applies the user's per-network video quality settings. Safe to call repeatedly. */
+    fun setVideoSettings(wifi: VideoQualitySetting, mobile: VideoQualitySetting) {
+        synchronized(lock) {
+            wifiVideoSetting = wifi
+            mobileVideoSetting = mobile
+        }
+    }
+
+    /** The video setting that applies on [kind]; offline follows Wi-Fi like audio does. */
+    fun videoSettingFor(kind: StreamNetworkKind): VideoQualitySetting =
+        synchronized(lock) { if (kind == StreamNetworkKind.MOBILE) mobileVideoSetting else wifiVideoSetting }
+
+    /** Concrete video preset (e.g. "720p") to resolve a video with right now. */
+    fun currentVideoPreset(): String =
+        (videoSettingFor(networkKind).presetKey ?: _activeVideoQuality.value.presetKey).orEmpty()
 
     /** The setting that applies on [kind]; offline has nothing to stream, so it follows Wi-Fi. */
     fun settingFor(kind: StreamNetworkKind): StreamQualitySetting =
@@ -344,7 +407,9 @@ object AdaptiveAudioQuality {
     private fun reevaluateLocked() {
         if (networkKind == StreamNetworkKind.OFFLINE) return
         val now = System.currentTimeMillis()
-        _activeTier.value = policy.evaluate(AUTO_CAP, bestThroughputLocked(now), now)
+        val throughput = bestThroughputLocked(now)
+        _activeTier.value = policy.evaluate(AUTO_CAP, throughput, now)
+        _activeVideoQuality.value = VideoQualitySetting.sustainable(throughput)
     }
 
     /**

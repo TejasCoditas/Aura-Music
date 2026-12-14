@@ -39,3 +39,32 @@ class StreamQualitySettingTest {
         assertEquals(StreamQualitySetting.AUTO, StreamQualitySetting.fromName("bogus", StreamQualitySetting.AUTO))
     }
 }
+
+class VideoQualitySettingTest {
+
+    @Test
+    fun legacyVideoPresets_mapOntoTheNewVocabulary() {
+        assertEquals(VideoQualitySetting.AUTO, VideoQualitySetting.fromLegacyPreset("Auto (1080p)"))
+        assertEquals(VideoQualitySetting.AUTO, VideoQualitySetting.fromLegacyPreset(null))
+        assertEquals(VideoQualitySetting.P1080, VideoQualitySetting.fromLegacyPreset("1080p"))
+        assertEquals(VideoQualitySetting.P720, VideoQualitySetting.fromLegacyPreset("720p"))
+        assertEquals(VideoQualitySetting.P480, VideoQualitySetting.fromLegacyPreset("480p"))
+        assertEquals(VideoQualitySetting.P360, VideoQualitySetting.fromLegacyPreset("360p"))
+    }
+
+    @Test
+    fun auto_picksTheSharpestResolutionTheConnectionSustains() {
+        assertEquals(VideoQualitySetting.P360, VideoQualitySetting.sustainable(0))
+        assertEquals(VideoQualitySetting.P360, VideoQualitySetting.sustainable(1_000))
+        assertEquals(VideoQualitySetting.P480, VideoQualitySetting.sustainable(2_000))
+        assertEquals(VideoQualitySetting.P720, VideoQualitySetting.sustainable(4_000))
+        assertEquals(VideoQualitySetting.P1080, VideoQualitySetting.sustainable(50_000))
+    }
+
+    @Test
+    fun fixedSettingsExposeAPresetTheResolverParses() {
+        VideoQualitySetting.fixed.forEach {
+            assertEquals(it, VideoQualitySetting.fromLegacyPreset(it.presetKey))
+        }
+    }
+}

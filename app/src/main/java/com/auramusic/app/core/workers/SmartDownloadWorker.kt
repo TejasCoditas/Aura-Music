@@ -25,7 +25,8 @@ object SmartDownloadScheduler {
     private const val PERIODIC_WORK_NAME = "aura_smart_download_periodic"
     private const val IMMEDIATE_WORK_NAME = "aura_smart_download_immediate"
 
-    fun schedule(context: Context, enabled: Boolean, limit: Int) {
+    /** [allowMobileData] lets the daily run use metered/cellular networks; otherwise it waits for Wi-Fi. */
+    fun schedule(context: Context, enabled: Boolean, limit: Int, allowMobileData: Boolean = false) {
         val workManager = WorkManager.getInstance(context.applicationContext)
         if (!enabled) {
             workManager.cancelUniqueWork(PERIODIC_WORK_NAME)
@@ -33,7 +34,7 @@ object SmartDownloadScheduler {
         }
         val normalizedLimit = limit.coerceIn(1, 200)
         val constraints = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.UNMETERED)
+            .setRequiredNetworkType(if (allowMobileData) NetworkType.CONNECTED else NetworkType.UNMETERED)
             .setRequiresBatteryNotLow(true)
             .build()
         val request = PeriodicWorkRequestBuilder<SmartDownloadWorker>(1, TimeUnit.DAYS)

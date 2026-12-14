@@ -334,6 +334,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
 
     val smartDownloadsEnabled: StateFlow<Boolean> = settings.smartDownloadsEnabled
     val smartDownloadsLimit: StateFlow<Int> = settings.smartDownloadsLimit
+    val smartDownloadsMobileData: StateFlow<Boolean> = settings.smartDownloadsMobileData
     val autoBackupFrequency: StateFlow<AutoBackupScheduler.BackupFrequency> = settings.autoBackupFrequency
     val autoBackupKeepCount: StateFlow<Int> = settings.autoBackupKeepCount
 
@@ -502,6 +503,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setSmartDownloadsEnabled(enabled: Boolean) = settings.setSmartDownloadsEnabled(enabled)
     fun setSmartDownloadsLimit(limit: Int) = settings.setSmartDownloadsLimit(limit)
+    fun setSmartDownloadsMobileData(allowed: Boolean) = settings.setSmartDownloadsMobileData(allowed)
     fun runSmartDownloadsNow() = settings.runSmartDownloadsNow()
 
     fun setAutoBackupFrequency(frequency: AutoBackupScheduler.BackupFrequency) = settings.setAutoBackupFrequency(frequency)

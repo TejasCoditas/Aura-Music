@@ -51,6 +51,7 @@ import com.auramusic.app.ui.theme.auraGlassSheetColor
 @Composable
 fun AuraChartCountryPickerModal(
     currentCountryCode: String,
+    title: String = "Chart Country",
     onDismiss: () -> Unit,
     onSelectCountry: (String) -> Unit
 ) {
@@ -105,7 +106,7 @@ fun AuraChartCountryPickerModal(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Chart Country",
+                    text = title,
                     style = MaterialTheme.typography.titleLarge.copy(
                         fontWeight = FontWeight.Bold,
                         fontSize = 20.sp

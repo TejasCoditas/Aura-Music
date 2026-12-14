@@ -119,6 +119,9 @@ internal class SettingsCoordinator(
     private val _smartDownloadsEnabled = MutableStateFlow(storage.loadSmartDownloadsEnabled())
     val smartDownloadsEnabled: StateFlow<Boolean> = _smartDownloadsEnabled.asStateFlow()
 
+    private val _smartDownloadsMobileData = MutableStateFlow(storage.loadSmartDownloadsMobileData())
+    val smartDownloadsMobileData: StateFlow<Boolean> = _smartDownloadsMobileData.asStateFlow()
+
     private val _smartDownloadsLimit = MutableStateFlow(storage.loadSmartDownloadsLimit())
     val smartDownloadsLimit: StateFlow<Int> = _smartDownloadsLimit.asStateFlow()
 
@@ -499,14 +502,22 @@ internal class SettingsCoordinator(
     fun setSmartDownloadsEnabled(enabled: Boolean) {
         _smartDownloadsEnabled.value = enabled
         storage.saveSmartDownloadsEnabled(enabled)
-        SmartDownloadScheduler.schedule(application, enabled, _smartDownloadsLimit.value)
+        SmartDownloadScheduler.schedule(application, enabled, _smartDownloadsLimit.value, _smartDownloadsMobileData.value)
     }
 
     fun setSmartDownloadsLimit(limit: Int) {
         _smartDownloadsLimit.value = limit
         storage.saveSmartDownloadsLimit(limit)
         if (_smartDownloadsEnabled.value) {
-            SmartDownloadScheduler.schedule(application, true, limit)
+            SmartDownloadScheduler.schedule(application, true, limit, _smartDownloadsMobileData.value)
+        }
+    }
+
+    fun setSmartDownloadsMobileData(allowed: Boolean) {
+        _smartDownloadsMobileData.value = allowed
+        storage.saveSmartDownloadsMobileData(allowed)
+        if (_smartDownloadsEnabled.value) {
+            SmartDownloadScheduler.schedule(application, true, _smartDownloadsLimit.value, allowed)
         }
     }
 

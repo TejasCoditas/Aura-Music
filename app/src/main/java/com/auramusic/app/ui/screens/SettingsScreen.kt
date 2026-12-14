@@ -126,6 +126,8 @@ import androidx.compose.foundation.verticalScroll
 import com.auramusic.app.core.media.AutoEqProfiles
 import com.auramusic.app.core.media.StreamNetworkKind
 import com.auramusic.app.core.media.StreamQualitySetting
+import com.auramusic.app.core.media.VideoQualitySetting
+import com.auramusic.app.ui.components.AuraChartCountryPickerModal
 import com.auramusic.app.core.media.StreamQualityTier
 import com.auramusic.app.core.media.AuraPlayerManager
 import com.auramusic.app.core.workers.AutoBackupScheduler
@@ -155,14 +157,6 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
-
-private val VIDEO_QUALITY_OPTIONS = listOf(
-    "Auto (1080p)" to "Auto (1080p)",
-    "1080p" to "1080p HD",
-    "720p" to "720p HD",
-    "480p" to "480p",
-    "360p" to "360p"
-)
 
 private val AUDIO_REVERB_OPTIONS = listOf(
     0 to "Off",
@@ -312,7 +306,10 @@ fun SettingsScreen(viewModel: AuraViewModel) {
     val mobileQuality by AuraPlayerManager.mobileQuality.collectAsState()
     val adaptiveTier by AuraPlayerManager.adaptiveTier.collectAsState()
     val streamNetwork by AuraPlayerManager.streamNetwork.collectAsState()
-    val videoQuality by AuraPlayerManager.videoQuality.collectAsState()
+    val wifiVideoQuality by AuraPlayerManager.wifiVideoQuality.collectAsState()
+    val mobileVideoQuality by AuraPlayerManager.mobileVideoQuality.collectAsState()
+    val adaptiveVideo by AuraPlayerManager.adaptiveVideoQuality.collectAsState()
+    val smartDownloadsMobileData by viewModel.smartDownloadsMobileData.collectAsState()
     val audioReverbPreset by AuraPlayerManager.audioReverbPreset.collectAsState()
     val normalizeVolume by AuraPlayerManager.loudnessNormalization.collectAsState()
     val skipSilence by AuraPlayerManager.skipSilence.collectAsState()
@@ -366,7 +363,8 @@ fun SettingsScreen(viewModel: AuraViewModel) {
     var showCountryDialog by remember { mutableStateOf(false) }
     var showWifiQualityDialog by remember { mutableStateOf(false) }
     var showMobileQualityDialog by remember { mutableStateOf(false) }
-    var showVideoQualityDialog by remember { mutableStateOf(false) }
+    var showWifiVideoDialog by remember { mutableStateOf(false) }
+    var showMobileVideoDialog by remember { mutableStateOf(false) }
     var showReverbDialog by remember { mutableStateOf(false) }
     var showLyricsProviderDialog by remember { mutableStateOf(false) }
     var showLyricsLanguageDialog by remember { mutableStateOf(false) }
@@ -580,10 +578,27 @@ fun SettingsScreen(viewModel: AuraViewModel) {
 
                 ModernClickableRow(
                     icon = Icons.Rounded.Videocam,
-                    title = "Video Quality",
-                    subtitle = VIDEO_QUALITY_OPTIONS.firstOrNull { it.first == videoQuality }?.second
-                        ?: videoQuality,
-                    onClick = { showVideoQualityDialog = true },
+                    title = "Wi-Fi video quality",
+                    subtitle = if (wifiVideoQuality == VideoQualitySetting.AUTO && streamNetwork != StreamNetworkKind.MOBILE) {
+                        "Auto · ${adaptiveVideo.label} now"
+                    } else {
+                        wifiVideoQuality.label
+                    },
+                    onClick = { showWifiVideoDialog = true },
+                    trailingContent = { SettingsChevron() }
+                )
+
+                SettingsDivider()
+
+                ModernClickableRow(
+                    icon = Icons.Rounded.Videocam,
+                    title = "Mobile data video quality",
+                    subtitle = if (mobileVideoQuality == VideoQualitySetting.AUTO && streamNetwork == StreamNetworkKind.MOBILE) {
+                        "Auto · ${adaptiveVideo.label} now"
+                    } else {
+                        mobileVideoQuality.label
+                    },
+                    onClick = { showMobileVideoDialog = true },
                     trailingContent = { SettingsChevron() }
                 )
 
@@ -978,12 +993,24 @@ fun SettingsScreen(viewModel: AuraViewModel) {
                 ModernSwitchRow(
                     icon = Icons.Rounded.DownloadForOffline,
                     title = "Smart Downloads",
-                    subtitle = if (smartDownloadsEnabled) "Top $smartDownloadsLimit on Wi-Fi" else "Off",
+                    subtitle = if (smartDownloadsEnabled) {
+                        "Top $smartDownloadsLimit · ${if (smartDownloadsMobileData) "Wi-Fi & mobile data" else "Wi-Fi only"}"
+                    } else {
+                        "Off"
+                    },
                     checked = smartDownloadsEnabled,
                     onCheckedChange = { viewModel.setSmartDownloadsEnabled(it) }
                 )
 
                 AnimatedVisibility(visible = smartDownloadsEnabled) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                    ModernSwitchRow(
+                        icon = Icons.Rounded.SignalCellularAlt,
+                        title = "Use mobile data",
+                        subtitle = if (smartDownloadsMobileData) "Downloads on Wi-Fi and mobile data" else "Only downloads on Wi-Fi",
+                        checked = smartDownloadsMobileData,
+                        onCheckedChange = { viewModel.setSmartDownloadsMobileData(it) }
+                    )
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1030,6 +1057,7 @@ fun SettingsScreen(viewModel: AuraViewModel) {
                                 fontWeight = FontWeight.Bold
                             )
                         }
+                    }
                     }
                 }
 
@@ -1475,66 +1503,24 @@ fun SettingsScreen(viewModel: AuraViewModel) {
 
     // --- SETTINGS DIALOGS & SHEETS ---
 
-    // 1. Content Country Dialog
+    // 1. Content Country picker (searchable)
     if (showCountryDialog) {
-        AlertDialog(
-            onDismissRequest = { showCountryDialog = false },
-            title = {
-                Text(text = "Content Country", color = auraColors.textPrimary, fontWeight = FontWeight.Bold)
-            },
-            text = {
-                LazyColumn(modifier = Modifier.height(340.dp)) {
-                    items(ChartSupportedCountries.items.size) { index ->
-                        val code = ChartSupportedCountries.items[index]
-                        val name = ChartSupportedCountries.itemsData[index]
-                        val isSelected = selectedCountry == code
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable {
-                                    viewModel.selectChartCountry(code)
-                                    showCountryDialog = false
-                                }
-                                .padding(vertical = 6.dp, horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = isSelected,
-                                onClick = {
-                                    viewModel.selectChartCountry(code)
-                                    showCountryDialog = false
-                                },
-                                colors = RadioButtonDefaults.colors(
-                                    selectedColor = auraColors.accent,
-                                    unselectedColor = auraColors.textSecondary
-                                )
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "$name ($code)",
-                                color = if (isSelected) accentTextOnSurface else auraColors.textPrimary,
-                                fontSize = 13.5.sp,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showCountryDialog = false }) {
-                    Text("Cancel", color = auraColors.textSecondary)
-                }
-            },
-            containerColor = sheetContainerColor,
-            shape = RoundedCornerShape(16.dp)
+        AuraChartCountryPickerModal(
+            title = "Content Country",
+            currentCountryCode = selectedCountry,
+            onDismiss = { showCountryDialog = false },
+            onSelectCountry = { code -> viewModel.selectChartCountry(code) }
         )
     }
 
     if (showWifiQualityDialog) {
-        StreamQualityDialog(
+        QualityChoiceDialog(
             title = "Wi-Fi streaming quality",
+            description = "Auto picks the best quality your connection can keep up with. Any other choice is always used as selected.",
+            options = StreamQualitySetting.entries,
             current = wifiQuality,
+            labelOf = { it.label },
+            detailOf = { it.detail },
             onSelect = {
                 AuraPlayerManager.setWifiQuality(it)
                 showWifiQualityDialog = false
@@ -1546,9 +1532,13 @@ fun SettingsScreen(viewModel: AuraViewModel) {
     }
 
     if (showMobileQualityDialog) {
-        StreamQualityDialog(
+        QualityChoiceDialog(
             title = "Mobile data streaming quality",
+            description = "Auto picks the best quality your connection can keep up with. Any other choice is always used as selected.",
+            options = StreamQualitySetting.entries,
             current = mobileQuality,
+            labelOf = { it.label },
+            detailOf = { it.detail },
             onSelect = {
                 AuraPlayerManager.setMobileQuality(it)
                 showMobileQualityDialog = false
@@ -1559,57 +1549,39 @@ fun SettingsScreen(viewModel: AuraViewModel) {
         )
     }
 
-    // 3. Video Stream Quality Dialog
-    if (showVideoQualityDialog) {
-        AlertDialog(
-            onDismissRequest = { showVideoQualityDialog = false },
-            title = {
-                Text(text = "Video Quality", color = auraColors.textPrimary, fontWeight = FontWeight.Bold)
+    if (showWifiVideoDialog) {
+        QualityChoiceDialog(
+            title = "Wi-Fi video quality",
+            description = "Auto picks the sharpest picture your connection can keep up with. Any other choice is the highest resolution used.",
+            options = VideoQualitySetting.entries,
+            current = wifiVideoQuality,
+            labelOf = { it.label },
+            detailOf = { it.detail },
+            onSelect = {
+                AuraPlayerManager.setWifiVideoQuality(it)
+                showWifiVideoDialog = false
             },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    VIDEO_QUALITY_OPTIONS.forEach { (key, label) ->
-                        val isSelected = videoQuality == key
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable {
-                                    AuraPlayerManager.setVideoQuality(key)
-                                    showVideoQualityDialog = false
-                                }
-                                .padding(vertical = 8.dp, horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = isSelected,
-                                onClick = {
-                                    AuraPlayerManager.setVideoQuality(key)
-                                    showVideoQualityDialog = false
-                                },
-                                colors = RadioButtonDefaults.colors(
-                                    selectedColor = auraColors.accent,
-                                    unselectedColor = auraColors.textSecondary
-                                )
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = label,
-                                color = if (isSelected) accentTextOnSurface else auraColors.textPrimary,
-                                fontSize = 13.5.sp,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showVideoQualityDialog = false }) {
-                    Text("Cancel", color = auraColors.textSecondary)
-                }
-            },
+            onDismiss = { showWifiVideoDialog = false },
             containerColor = sheetContainerColor,
-            shape = RoundedCornerShape(16.dp)
+            accentText = accentTextOnSurface
+        )
+    }
+
+    if (showMobileVideoDialog) {
+        QualityChoiceDialog(
+            title = "Mobile data video quality",
+            description = "Auto picks the sharpest picture your connection can keep up with. Any other choice is the highest resolution used.",
+            options = VideoQualitySetting.entries,
+            current = mobileVideoQuality,
+            labelOf = { it.label },
+            detailOf = { it.detail },
+            onSelect = {
+                AuraPlayerManager.setMobileVideoQuality(it)
+                showMobileVideoDialog = false
+            },
+            onDismiss = { showMobileVideoDialog = false },
+            containerColor = sheetContainerColor,
+            accentText = accentTextOnSurface
         )
     }
 
@@ -2860,12 +2832,16 @@ private fun streamQualitySubtitle(setting: StreamQualitySetting, autoTier: Strea
         setting.label
     }
 
-/** Picks the audio quality used on one network type; Auto adapts to the connection, the rest are fixed. */
+/** Single-choice dialog shared by the per-network audio and video quality settings. */
 @Composable
-private fun StreamQualityDialog(
+private fun <T> QualityChoiceDialog(
     title: String,
-    current: StreamQualitySetting,
-    onSelect: (StreamQualitySetting) -> Unit,
+    description: String,
+    options: List<T>,
+    current: T,
+    labelOf: (T) -> String,
+    detailOf: (T) -> String,
+    onSelect: (T) -> Unit,
     onDismiss: () -> Unit,
     containerColor: Color,
     accentText: Color
@@ -2877,12 +2853,12 @@ private fun StreamQualityDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Auto picks the best quality your connection can keep up with. Any other choice is always used as selected.",
+                    text = description,
                     color = auraColors.textSecondary,
                     fontSize = 12.sp
                 )
                 Spacer(modifier = Modifier.height(4.dp))
-                StreamQualitySetting.entries.forEach { tier ->
+                options.forEach { tier ->
                     val isSelected = tier == current
                     Row(
                         modifier = Modifier
@@ -2903,13 +2879,13 @@ private fun StreamQualityDialog(
                         Spacer(modifier = Modifier.width(8.dp))
                         Column {
                             Text(
-                                text = tier.label,
+                                text = labelOf(tier),
                                 color = if (isSelected) accentText else auraColors.textPrimary,
                                 fontSize = 13.5.sp,
                                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
                             )
                             Text(
-                                text = tier.detail,
+                                text = detailOf(tier),
                                 color = auraColors.textSecondary,
                                 fontSize = 11.5.sp
                             )
